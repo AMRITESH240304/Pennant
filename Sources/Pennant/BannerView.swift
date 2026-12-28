@@ -6,12 +6,14 @@ enum Layout {
     static let corner: CGFloat = 6
     static let openCorner: CGFloat = 12
     static let openWidth: CGFloat = 230
-    static let titleWidth: CGFloat = 170  // leaves the right end of the bar free to click and drag
+    static let peekWidth: CGFloat = 150
+    static let titleWidth: CGFloat = 130  // leaves room for the buttons, and for the arrow to click and drag
     static let bodyHeight: CGFloat = 270
     static let tip: CGFloat = 44
     static let shadow: CGFloat = 14  // room for the shadow on the inner side and below
 
     static let folded = CGSize(width: foldedWidth + shadow, height: tabHeight + shadow)
+    static let peek = CGSize(width: peekWidth + shadow, height: folded.height)
     static let open = CGSize(width: openWidth + shadow, height: tabHeight + bodyHeight + shadow)
 }
 
@@ -57,54 +59,75 @@ struct NoteView: View {
     var body: some View {
         if let note = store.note(controller.id) {
             Banner(
-                progress: note.isOpen ? 1 : 0, note: note, reduceMotion: reduceMotion,
-                title: binding(\.title), text: binding(\.text), focus: $focus,
+                progress: note.isOpen ? 1 : 0, peek: controller.isPeeking ? 1 : 0, note: note, reduceMotion: reduceMotion,
+                title: binding(\.title), text: binding(\.text),
+                strokes: binding(\.strokes), isDrawing: Bindable(controller).isDrawing, focus: $focus,
                 controller: controller
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: note.edge == .left ? .topLeading : .topTrailing)
             .environment(\.colorScheme, .light)
+            .onChange(of: note.isOpen) { controller.isDrawing = false }
         }
     }
 
-    private func binding(_ field: WritableKeyPath<Note, String>) -> Binding<String> {
+    private func binding<Value>(_ field: WritableKeyPath<Note, Value>) -> Binding<Value> {
         Binding(
-            get: { store.note(controller.id)?[keyPath: field] ?? "" },
+            get: { (store.note(controller.id) ?? Note())[keyPath: field] },
             set: { new in store.update(controller.id) { $0[keyPath: field] = new } })
+    }
+}
+
+private struct NoteButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(ink.opacity(configuration.isPressed ? 1 : isEnabled ? 0.65 : 0.25))
+            .frame(width: 22, height: Layout.tabHeight)
+            .contentShape(Rectangle())
     }
 }
 
 /// Draws the note at any stage: progress 0 is folded, 1 is fully open.
 struct Banner: View, Animatable {
     var progress: Double
+    var peek: Double  // 1 while the folded strip is slid out to show the title
     let note: Note
     let reduceMotion: Bool
     @Binding var title: String
     @Binding var text: String
+    @Binding var strokes: [[CGPoint]]
+    @Binding var isDrawing: Bool
     var focus: FocusState<Field?>.Binding
     let controller: PanelController
 
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
+    var animatableData: AnimatablePair<Double, Double> {
+        get { .init(progress, peek) }
+        set { (progress, peek) = (newValue.first, newValue.second) }
     }
 
     private var paper: Color { palette[min(max(note.color, 0), palette.count - 1)].color }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
-        Layout.foldedWidth + (Layout.openWidth - Layout.foldedWidth) * progress
+        Layout.foldedWidth + max(
+            (Layout.openWidth - Layout.foldedWidth) * progress, (Layout.peekWidth - Layout.foldedWidth) * peek)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            tab.overlay(alignment: .leading) { if isEditable { titleField } }
+            tab
+                .overlay(alignment: .leading) { if isEditable { titleField.transition(.identity) } }
+                .overlay(alignment: .trailing) { if isEditable { drawingButtons.transition(.identity) } }
             if isEditable {
-                page { editor }
+                page { editor }.transition(.identity)  // swap with the strips, never fade over them
             } else if progress > 0 {
                 if reduceMotion {
-                    page { staticText }.opacity(progress)
+                    page { staticText }.opacity(progress).transition(.identity)
                 } else {
-                    foldedStrips
+                    foldedStrips.transition(.identity)
                 }
             }
         }
@@ -125,9 +148,9 @@ struct Banner: View, Animatable {
 
     private var tab: some View {
         HStack(spacing: 0) {
-            Text(title.isEmpty ? "Title" : title)
+            Text(progress == 0 ? note.displayTitle : title.isEmpty ? "Title" : title)
                 .font(handwriting)
-                .foregroundStyle(ink.opacity(title.isEmpty ? 0.4 : 1))
+                .foregroundStyle(ink.opacity(progress > 0 && title.isEmpty ? 0.4 : 1))
                 .lineLimit(1)
                 .opacity(isEditable ? 0 : 1)  // the text field takes over
                 .frame(width: Layout.titleWidth, alignment: .leading)
@@ -139,7 +162,7 @@ struct Banner: View, Animatable {
             .padding(.horizontal, 12)
             // Laid out at full width and cropped, so the text doesn't reflow while unfolding.
             .frame(width: Layout.openWidth, height: Layout.tabHeight, alignment: .leading)
-            .opacity(progress)
+            .opacity(max(progress, peek))
             .frame(width: width, alignment: .leading)
             .clipped()
             .background {
@@ -153,6 +176,7 @@ struct Banner: View, Animatable {
             .clipShape(tabShape)
             .compositingGroup()  // keeps the shadow off the text
             .contentShape(Rectangle())
+            .onHover { controller.hover($0) }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in controller.dragMoved() }
@@ -186,6 +210,21 @@ struct Banner: View, Animatable {
             .padding(.leading, 12)
     }
 
+    private var drawingButtons: some View {
+        HStack(spacing: 2) {
+            if isDrawing {
+                Button("Undo last stroke", systemImage: "arrow.uturn.backward") { strokes.removeLast() }
+                    .disabled(strokes.isEmpty)
+            }
+            Button(isDrawing ? "Stop drawing" : "Draw", systemImage: isDrawing ? "pencil.circle.fill" : "pencil") {
+                isDrawing.toggle()
+                focus.wrappedValue = isDrawing ? nil : .text
+            }
+        }
+        .buttonStyle(NoteButtonStyle())
+        .padding(.trailing, 28)  // clear of the fold arrow
+    }
+
     private var editor: some View {
         TextEditor(text: $text)
             .scrollContentBackground(.hidden)
@@ -212,7 +251,31 @@ struct Banner: View, Animatable {
             .frame(width: Layout.openWidth, height: Layout.bodyHeight, alignment: .topLeading)
             .frame(width: width, alignment: .leading)
             .background(paper)
+            .overlay(alignment: .topLeading) { drawing.frame(width: width, alignment: .leading).clipped() }
             .clipShape(Pennant(edge: note.edge))
+    }
+
+    private var drawing: some View {
+        Path { path in
+            for stroke in strokes where !stroke.isEmpty {
+                path.addLines(stroke + [stroke[stroke.count - 1]])  // the repeat makes a single tap a dot
+            }
+        }
+        .stroke(ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        .frame(width: Layout.openWidth, height: Layout.bodyHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if drag.translation == .zero || strokes.isEmpty {
+                        strokes.append([drag.location])
+                    } else {
+                        strokes[strokes.count - 1].append(drag.location)
+                    }
+                }
+        )
+        .allowsHitTesting(isDrawing && isEditable)
+        .accessibilityHidden(true)
     }
 
     private var foldedStrips: some View {

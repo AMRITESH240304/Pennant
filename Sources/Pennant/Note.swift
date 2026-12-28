@@ -23,11 +23,14 @@ struct Note: Codable, Identifiable, Equatable {
     var id = UUID()
     var title = ""
     var text = ""
+    var strokes: [[CGPoint]] = []  // drawing, in points from the top left of the banner body
     var color = 0
     var edge = Edge.left
     var y = 0.0  // 0 = top of the usable screen, 1 = bottom
     var displayID: UInt32 = 0
     var isOpen = false
+
+    var isEmpty: Bool { title.isEmpty && text.isEmpty && strokes.isEmpty }
 
     /// What to call the note where a name is needed, even if the title is blank.
     var displayTitle: String {
@@ -41,6 +44,7 @@ extension Note {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         text = try c.decode(String.self, forKey: .text)
+        strokes = try c.decodeIfPresent([[CGPoint]].self, forKey: .strokes) ?? []
         color = try c.decode(Int.self, forKey: .color)
         edge = try c.decode(Edge.self, forKey: .edge)
         y = try c.decode(Double.self, forKey: .y)

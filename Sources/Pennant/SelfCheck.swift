@@ -28,13 +28,14 @@ func selfCheck() {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = NoteStore(folder: folder)
-    let note = Note(title: "Sprint 3", text: "one\ntwo", color: 2, edge: .right, y: 0.4, displayID: 7, isOpen: true)
+    let note = Note(title: "Sprint 3", text: "one\ntwo", strokes: [[CGPoint(x: 1, y: 2.5)]], color: 2, edge: .right, y: 0.4, displayID: 7, isOpen: true)
     precondition(note.displayTitle == "Sprint 3" && Note(text: "\nbody").displayTitle == "body")
     precondition(Note().displayTitle == "New note")
     // Notes from before titles existed: first line becomes the title, nothing else changes.
     for (old, title, text) in [("Code\n- a\n\n- b", "Code", "- a\n\n- b"), ("One line", "One line", ""), ("", "", "")] {
         var json = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(Note(text: old))) as! [String: Any]
         json["title"] = nil
+        json["strokes"] = nil
         let note = try! JSONDecoder().decode(Note.self, from: JSONSerialization.data(withJSONObject: json))
         precondition(note.title == title && note.text == text)
     }

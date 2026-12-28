@@ -17,16 +17,20 @@ extension NSScreen {
 }
 
 /// Owns the window of one note.
-@MainActor
+@MainActor @Observable
 final class PanelController {
     let id: UUID
     private let store: NoteStore
     private let onDelete: () -> Void
     private let panel = NotePanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
-    private var isDragging = false
-    private var animationID = 0
+    @ObservationIgnored private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    @ObservationIgnored private var isDragging = false
+    @ObservationIgnored private var animationID = 0
+    @ObservationIgnored private var isToggling = false
+    /// The pointer is over the folded strip, so it slides out to show the title.
+    private(set) var isPeeking = false
+    var isDrawing = false
 
     init(id: UUID, store: NoteStore, onDelete: @escaping () -> Void) {
         self.id = id
@@ -79,6 +83,7 @@ final class PanelController {
               let folded = frame(for: note, size: Layout.folded),
               let open = frame(for: note, size: Layout.open) else { return }
         let opening = !note.isOpen
+        isToggling = true
         animationID += 1
         let current = animationID
 
@@ -96,7 +101,26 @@ final class PanelController {
             store.update(id) { $0.isOpen = opening }
         } completion: { [weak self] in
             // A newer click owns the window size now.
-            guard let self, self.animationID == current, !self.isDragging else { return }
+            guard let self, self.animationID == current else { return }
+            self.isToggling = false
+            self.isPeeking = false
+            if !self.isDragging { self.place() }
+        }
+    }
+
+    func hover(_ inside: Bool) {
+        guard let note = store.note(id), !note.isOpen, !isToggling, !isDragging, inside != isPeeking,
+              let folded = frame(for: note, size: inside ? Layout.peek : Layout.folded) else { return }
+        animationID += 1
+        let current = animationID
+        if inside {
+            panel.setFrame(folded, display: true)
+            panel.orderFrontRegardless()
+        }
+        withAnimation(.easeOut(duration: 0.18), completionCriteria: .removed) {
+            isPeeking = inside
+        } completion: { [weak self] in
+            guard let self, self.animationID == current, !inside, !self.isDragging else { return }
             self.place()
         }
     }
@@ -129,6 +153,7 @@ final class PanelController {
             $0.y = EdgeSnapper.fraction(
                 top: panel.frame.maxY, screen: area, foldedHeight: Layout.folded.height)
         }
+        isPeeking = false
         place(animated: true)
     }
 
@@ -136,7 +161,7 @@ final class PanelController {
 
     func delete() {
         guard let note = store.note(id) else { return }
-        if !note.title.isEmpty || !note.text.isEmpty {
+        if !note.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Delete “\(note.displayTitle)”?"
             alert.informativeText = "You can't undo this."

@@ -21,7 +21,10 @@ struct PennantApp: App {
             Button("Quit Pennant") { NSApp.terminate(nil) }
         }
         Settings {
-            Form { EdgePicker().pickerStyle(.radioGroup) }
+            Form {
+                EdgePicker().pickerStyle(.radioGroup)
+                LoginToggle()
+            }
                 .padding(24)
                 .frame(width: 320)
         }
@@ -54,7 +57,10 @@ struct EdgePicker: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) { PanelManager.shared.start() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        PanelManager.shared.start()
+        LoginItem.shared.enableOnFirstLaunch()
+    }
     func applicationWillTerminate(_ notification: Notification) { PanelManager.shared.saveNow() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
