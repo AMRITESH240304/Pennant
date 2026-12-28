@@ -10,9 +10,13 @@ final class NoteStore {
     @ObservationIgnored private var canSave = true
     @ObservationIgnored private(set) var problem: String?
 
+    /// Nothing was ever saved here, so this is a new user.
+    @ObservationIgnored let isFirstLaunch: Bool
+
     init(folder: URL) {
         file = folder.appending(path: Storage.notesFile)
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        isFirstLaunch = !FileManager.default.fileExists(atPath: file.path)
+        guard !isFirstLaunch else { return }
         do {
             notes = try JSONDecoder().decode([Note].self, from: Data(contentsOf: file))
         } catch {

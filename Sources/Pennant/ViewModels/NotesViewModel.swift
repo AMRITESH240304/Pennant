@@ -10,9 +10,10 @@ final class NotesViewModel {
 
     var notes: [Note] { store.notes }
 
-    func add(mode: EdgeMode, displayID: UInt32) -> Note {
+    func add(title: String = "", text: String = "", mode: EdgeMode, displayID: UInt32) -> Note {
         let count = notes.count
         let note = Note(
+            title: title, text: text,
             color: count % Palette.colors.count,
             edge: EdgeSnapper.edge(mode: mode, centerX: -1, screen: .zero),
             y: (0.05 + 0.07 * Double(count)).truncatingRemainder(dividingBy: 0.9),  // below the last one

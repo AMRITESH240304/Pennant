@@ -28,9 +28,15 @@ final class NoteStoreTests {
             title: "Sprint 3", text: "one\ntwo", strokes: [[CGPoint(x: 1, y: 2.5)]], color: 2, edge: .right, y: 0.4,
             displayID: 7, isOpen: true)
         let store = NoteStore(folder: folder)
+        #expect(store.isFirstLaunch)
         store.add(note)
         store.saveNow()
         #expect(NoteStore(folder: folder).notes == [note])
+
+        // Deleting every note must not bring the onboarding note back.
+        store.delete(note.id)
+        store.saveNow()
+        #expect(!NoteStore(folder: folder).isFirstLaunch)
     }
 
     @Test func keepsAFileItCannotRead() throws {

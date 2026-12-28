@@ -22,13 +22,15 @@ final class WindowManager {
         }
         if let problem = model.store.problem {
             showAlert("Pennant could not open your notes", problem)
+        } else if model.store.isFirstLaunch {
+            newNote(title: Onboarding.title, text: Onboarding.text)
         } else if model.notes.isEmpty {
             newNote()
         }
     }
 
-    func newNote() {
-        let note = model.add(mode: .current, displayID: NSScreen.main?.displayID ?? 0)
+    func newNote(title: String = "", text: String = "") {
+        let note = model.add(title: title, text: text, mode: .current, displayID: NSScreen.main?.displayID ?? 0)
         show(note)
         // Unfold on the next pass, once the folded tab is on screen.
         DispatchQueue.main.async { self.windows[note.id]?.toggle() }
