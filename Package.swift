@@ -4,5 +4,8 @@ import PackageDescription
 let package = Package(
     name: "Pennant",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "Pennant")]
+    dependencies: [
+        .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.1")  // LaTeX equations
+    ],
+    targets: [.executableTarget(name: "Pennant", dependencies: ["SwiftMath"])]
 )

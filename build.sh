@@ -14,6 +14,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Pennant "$app/Contents/MacOS/"
 cp Info.plist "$app/Contents/"
 cp AppIcon.icns "$app/Contents/Resources/"
+cp -R .build/release/SwiftMath_SwiftMath.bundle "$app/Contents/Resources/"  # equation fonts
 codesign --force --sign - "$app"
 
 # Quit politely so unsaved typing is written first.

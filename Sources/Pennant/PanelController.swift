@@ -1,7 +1,12 @@
 import SwiftUI
 
 final class NotePanel: NSPanel {
+    var onResignKey: () -> Void = {}
     override var canBecomeKey: Bool { true }
+    override func resignKey() {
+        super.resignKey()
+        onResignKey()
+    }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
@@ -32,6 +37,8 @@ final class PanelController {
     /// The pointer is over the folded strip, so it slides out to show the title.
     private(set) var isPeeking = false
     var isDrawing = false
+    /// The body shows what was typed instead of the formatted note.
+    var isEditingText = false
 
     init(id: UUID, store: NoteStore, onDelete: @escaping () -> Void) {
         self.id = id
@@ -44,6 +51,7 @@ final class PanelController {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.onResignKey = { [weak self] in self?.isEditingText = false }
         let host = FirstClickHostingView(rootView: NoteView(store: store, controller: self))
         host.sizingOptions = []
         panel.contentView = host

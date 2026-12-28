@@ -76,7 +76,14 @@ struct NoteView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: note.edge == .left ? .topLeading : note.edge == .right ? .topTrailing : .top)
             .environment(\.colorScheme, .light)
-            .onChange(of: note.isOpen) { controller.isDrawing = false }
+            .onChange(of: note.isOpen) {
+                controller.isDrawing = false
+                controller.isEditingText = false
+            }
+            .onChange(of: focus) { old, new in
+                if new == .text { controller.isEditingText = true }
+                if old == .text && new != .text { controller.isEditingText = false }
+            }
         }
     }
 
@@ -119,6 +126,7 @@ struct Banner: View, Animatable {
     }
 
     private var paper: Color { palette[min(max(note.color, 0), palette.count - 1)].color }
+    private var isTyping: Bool { controller.isEditingText || text.isEmpty }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
         let folded = note.edge == .top ? Layout.tabHeight : Layout.foldedWidth
@@ -135,10 +143,10 @@ struct Banner: View, Animatable {
                 .overlay(alignment: .leading) { if isEditable { titleField.transition(.identity) } }
                 .overlay(alignment: .trailing) { if isEditable { drawingButtons.transition(.identity) } }
             if isEditable {
-                page { editor }.transition(.identity)  // swap with the strips, never fade over them
+                page { if isTyping { editor } else { formatted } }.transition(.identity)  // swap with the strips, never fade over them
             } else if progress > 0 {
                 if reduceMotion {
-                    page { staticText }.opacity(progress).transition(.identity)
+                    page { staticText.clipped() }.opacity(progress).transition(.identity)
                 } else {
                     foldedStrips.transition(.identity)
                 }
@@ -218,7 +226,7 @@ struct Banner: View, Animatable {
             .font(handwriting)
             .foregroundStyle(ink)
             .focused(focus, equals: .title)
-            .onSubmit { focus.wrappedValue = .text }
+            .onSubmit { startTyping() }
             .frame(width: Layout.titleWidth)
             .padding(.leading, 12)
     }
@@ -231,7 +239,8 @@ struct Banner: View, Animatable {
             }
             Button(isDrawing ? "Stop drawing" : "Draw", systemImage: isDrawing ? "pencil.circle.fill" : "pencil") {
                 isDrawing.toggle()
-                focus.wrappedValue = isDrawing ? nil : .text
+                focus.wrappedValue = nil
+                controller.isEditingText = false
             }
         }
         .buttonStyle(NoteButtonStyle())
@@ -246,19 +255,42 @@ struct Banner: View, Animatable {
             .accessibilityLabel("Note text")
             // Focus set before the text view joins the window is dropped, so wait one pass.
             .onAppear {
-                DispatchQueue.main.async { focus.wrappedValue = title.isEmpty && text.isEmpty ? .title : .text }
+                DispatchQueue.main.async { focus.wrappedValue = note.isEmpty ? .title : .text }
             }
+            .onKeyPress(.escape) {
+                focus.wrappedValue = nil
+                controller.isEditingText = false
+                return .handled
+            }
+    }
+
+    private func startTyping() {
+        controller.isEditingText = true
+        focus.wrappedValue = .text  // when the editor is already there; otherwise it takes focus as it appears
+    }
+
+    private var formatted: some View {
+        ScrollView {
+            staticText
+                .frame(minHeight: Layout.bodyHeight - Layout.tip - 10, alignment: .topLeading)
+                .contentShape(Rectangle())
+                .onTapGesture { startTyping() }
+                .accessibilityAction(named: "Edit") { startTyping() }
+        }
+        .scrollIndicators(.never)
     }
 
     private var staticText: some View {
         // 5pt matches the inset TextEditor gives its text, so the swap is invisible.
-        Text(text).padding(.horizontal, 5)
+        MarkdownView(text: text) { line in text = Markdown.toggleTask(text, line: line) }
+            .equatable()
+            .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         content()
-            .font(handwriting)
+            .font(NoteText.regular)
             .foregroundStyle(ink)
             .padding(.init(top: 10, leading: 8, bottom: Layout.tip, trailing: 8))
             .frame(width: Layout.openWidth, height: Layout.bodyHeight, alignment: .topLeading)
@@ -298,7 +330,7 @@ struct Banner: View, Animatable {
         let squash = max(cos(angle), 0.001)
         return VStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { i in
-                page { staticText }
+                page { staticText.clipped() }
                     .offset(y: -CGFloat(i) * height)
                     .frame(height: height, alignment: .top)
                     .clipped()
