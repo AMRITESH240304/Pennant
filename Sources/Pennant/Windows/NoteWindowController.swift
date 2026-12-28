@@ -85,7 +85,7 @@ final class NoteWindowController {
         if opening { panel.makeKey() }
         afterResize {
             self.move(to: opening ? open : fullSize(from: folded), animated: true)
-            withAnimation(.easeInOut(duration: Motion.unfold), completionCriteria: .removed) {
+            withAnimation(.linear(duration: opening ? Motion.unfold : Motion.fold), completionCriteria: .removed) {
                 self.model.setOpen(opening)
             } completion: {
                 // A newer click owns the window size now.

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The formatted note as a picture, for the strips while folding.
+/// The formatted note as a picture, for the cloth while it rolls.
 @MainActor
 enum NotePicture {
     private static var pictures: [String: NSImage] = [:]

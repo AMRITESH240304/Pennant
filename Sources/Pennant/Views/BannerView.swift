@@ -16,14 +16,16 @@ struct BannerView: View, Animatable {
 
     private var ink: Color { Color(nsColor: Theme.ink) }
     private var paper: Color { Palette.color(note.color) }
+    private var unroll: Unroll { Unroll(progress) }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
         let folded = note.edge == .top ? Layout.tabHeight : Layout.foldedWidth
-        return folded + max((Layout.openWidth - folded) * progress, (Layout.peekWidth - folded) * peek)
+        let start = folded + (Layout.peekWidth - folded) * peek
+        return start + (Layout.openWidth - start) * unroll.slide
     }
     private var tabHeight: CGFloat {
         guard note.edge == .top else { return Layout.tabHeight }
-        return Layout.foldedWidth + (Layout.tabHeight - Layout.foldedWidth) * max(progress, peek)
+        return Layout.foldedWidth + (Layout.tabHeight - Layout.foldedWidth) * max(unroll.slide, peek)
     }
 
     var body: some View {
@@ -34,12 +36,12 @@ struct BannerView: View, Animatable {
             if isEditable {
                 page { editor }
                     .overlay(alignment: .top) { if model.isPickingColor { SwatchesView(selected: note.color, onPick: model.pickColor) } }
-                    .transition(.identity)  // swap with the strips, never fade over them
+                    .transition(.identity)  // swap with the rolling cloth, never fade over them
             } else if progress > 0 {
                 if reduceMotion {
                     page { picture }.opacity(progress).transition(.identity)
                 } else {
-                    foldedStrips.transition(.identity)
+                    rollingCloth.transition(.identity)
                 }
             }
         }
@@ -49,8 +51,8 @@ struct BannerView: View, Animatable {
     /// Flat where it touches the screen edge, rounded on the free side. The bottom corners
     /// square off early in the unfold to meet the banner.
     private var tabShape: some Shape {
-        let top = Layout.corner + (Layout.openCorner - Layout.corner) * progress
-        let bottom = Layout.corner * max(0, 1 - progress * 4)
+        let top = Layout.corner + (Layout.openCorner - Layout.corner) * unroll.slide
+        let bottom = Layout.corner * (1 - unroll.slide)
         let edge = note.edge
         return UnevenRoundedRectangle(
             topLeadingRadius: edge == .right ? top : 0, bottomLeadingRadius: edge == .left ? 0 : bottom,
@@ -65,6 +67,7 @@ struct BannerView: View, Animatable {
                 .foregroundStyle(ink.opacity(progress > 0 && note.title.isEmpty ? 0.4 : 1))
                 .lineLimit(1)
                 .opacity(isEditable ? 0 : 1)  // the text field takes over
+                .transaction { $0.animation = nil }  // at once, not faded
                 .frame(width: Layout.titleWidth, alignment: .leading)
             Spacer(minLength: 0)
             Image(systemName: "chevron.up")
@@ -74,7 +77,7 @@ struct BannerView: View, Animatable {
             .padding(.horizontal, 12)
             // Laid out at full width and cropped, so the text doesn't reflow while unfolding.
             .frame(width: Layout.openWidth, height: Layout.tabHeight, alignment: .leading)
-            .opacity(max(progress, peek))
+            .opacity(max(unroll.slide, peek))
             .frame(width: width, height: tabHeight, alignment: .leading)
             .clipped()
             .background {
@@ -166,21 +169,31 @@ struct BannerView: View, Animatable {
         .clipped()
     }
 
-    private var foldedStrips: some View {
-        let height = Layout.bodyHeight / CGFloat(Layout.strips)
-        let angle = (1 - progress) * .pi / 2
-        let squash = max(cos(angle), 0.001)
-        return VStack(spacing: 0) {
-            ForEach(0..<Layout.strips, id: \.self) { i in
-                page { picture }
-                    .offset(y: -CGFloat(i) * height)
-                    .frame(height: height, alignment: .top)
-                    .clipped()
-                    .colorMultiply(Color(white: 1 - sin(angle) * (i.isMultiple(of: 2) ? 0.45 : 0.15)))
-                    .scaleEffect(y: squash, anchor: .top)
-                    .frame(height: height * squash, alignment: .top)
+    /// The banner on its way down or up: flat cloth above, the rest wound in a roll below it.
+    private var rollingCloth: some View {
+        let roll = unroll
+        return page { picture }
+            .mask(alignment: .top) { Rectangle().frame(height: roll.length) }
+            .overlay(alignment: .top) {
+                RoundedRectangle(cornerRadius: roll.radius * 0.5, style: .continuous)
+                    .fill(paper)
+                    .overlay {
+                        // The same cloth curling round: it starts in the banner's own colour, so there
+                        // is no line where they meet, and only turns a little darker underneath.
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(0.22), location: 0.35),
+                                .init(color: .black.opacity(0), location: 0.6), .init(color: .black.opacity(0.13), location: 1),
+                            ], startPoint: .top, endPoint: .bottom
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: roll.radius * 0.5, style: .continuous))
+                    }
+                    .frame(width: width, height: roll.radius * 2)
+                    .offset(y: roll.length - roll.radius)
             }
-        }
-        .accessibilityHidden(true)
+            .clipShape(PennantShape(edge: note.edge))  // the roll narrows with the banner's point
+            .compositingGroup()  // one shadow around both, none between them
+            .scaleEffect(y: 1 - 0.03 * roll.tug, anchor: .top)
+            .accessibilityHidden(true)
     }
 }

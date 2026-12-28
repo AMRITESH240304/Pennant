@@ -15,7 +15,7 @@ enum Layout {
     static let tip: CGFloat = 44
     static let margin = CGSize(width: 8, height: 10)
     static let textSize = CGSize(width: openWidth - 2 * margin.width, height: bodyHeight - tip - margin.height)
-    static let strips = 4  // folds in the paper
+    static let rollRadius: CGFloat = 12  // the cloth while fully rolled up
     static let maxImageHeight: CGFloat = 200
     static let shadow: CGFloat = 14  // room for the shadow on the inner side and below
 
@@ -33,7 +33,8 @@ enum Layout {
 
 /// Timings, in seconds.
 enum Motion {
-    static let unfold = 0.45
+    static let unfold = 0.65
+    static let fold = 0.42
     static let slide = 0.25  // the window moving along or to its edge
     static let peek = 0.18
     static let saveDelay = 0.5  // after the last change
