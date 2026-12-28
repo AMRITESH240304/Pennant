@@ -12,9 +12,16 @@ enum Layout {
     static let tip: CGFloat = 44
     static let shadow: CGFloat = 14  // room for the shadow on the inner side and below
 
-    static let folded = CGSize(width: foldedWidth + shadow, height: tabHeight + shadow)
-    static let peek = CGSize(width: peekWidth + shadow, height: folded.height)
-    static let open = CGSize(width: openWidth + shadow, height: tabHeight + bodyHeight + shadow)
+    // Window sizes. On the top edge the strip lies flat and has a shadow on both sides.
+    static func folded(_ edge: Edge) -> CGSize {
+        edge == .top ? window(tabHeight, foldedWidth, .top) : window(foldedWidth, tabHeight, edge)
+    }
+    static func peek(_ edge: Edge) -> CGSize { window(peekWidth, tabHeight, edge) }
+    static func open(_ edge: Edge) -> CGSize { window(openWidth, tabHeight + bodyHeight, edge) }
+
+    private static func window(_ width: CGFloat, _ height: CGFloat, _ edge: Edge) -> CGSize {
+        CGSize(width: width + shadow * (edge == .top ? 2 : 1), height: height + shadow)
+    }
 }
 
 let palette: [(name: String, color: Color)] = [
@@ -28,21 +35,23 @@ let palette: [(name: String, color: Color)] = [
 private let ink = Color(white: 0.12)
 private let handwriting = Font.custom("Noteworthy-Bold", size: 15)
 
-/// The banner's body: straight on the screen-edge side, rounded where the inner side meets the point.
+/// The banner's body: straight where it touches a screen edge, rounded where a free side meets the point.
 struct Pennant: Shape {
     let edge: Edge
 
     func path(in r: CGRect) -> Path {
-        let outer = edge == .left ? r.minX : r.maxX
-        let inner = edge == .left ? r.maxX : r.minX
         let shoulder = r.maxY - Layout.tip
         let point = CGPoint(x: r.midX, y: r.maxY)
         return Path { p in
-            p.move(to: CGPoint(x: outer, y: r.minY))
-            p.addLine(to: CGPoint(x: inner, y: r.minY))
-            p.addArc(tangent1End: CGPoint(x: inner, y: shoulder), tangent2End: point, radius: Layout.openCorner)
+            p.move(to: r.origin)
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+            p.addArc(
+                tangent1End: CGPoint(x: r.maxX, y: shoulder), tangent2End: point,
+                radius: edge == .right ? 0 : Layout.openCorner)
             p.addLine(to: point)
-            p.addLine(to: CGPoint(x: outer, y: shoulder))
+            p.addArc(
+                tangent1End: CGPoint(x: r.minX, y: shoulder), tangent2End: r.origin,
+                radius: edge == .left ? 0 : Layout.openCorner)
             p.closeSubpath()
         }
     }
@@ -65,7 +74,7 @@ struct NoteView: View {
                 controller: controller
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: note.edge == .left ? .topLeading : .topTrailing)
+                   alignment: note.edge == .left ? .topLeading : note.edge == .right ? .topTrailing : .top)
             .environment(\.colorScheme, .light)
             .onChange(of: note.isOpen) { controller.isDrawing = false }
         }
@@ -112,8 +121,12 @@ struct Banner: View, Animatable {
     private var paper: Color { palette[min(max(note.color, 0), palette.count - 1)].color }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
-        Layout.foldedWidth + max(
-            (Layout.openWidth - Layout.foldedWidth) * progress, (Layout.peekWidth - Layout.foldedWidth) * peek)
+        let folded = note.edge == .top ? Layout.tabHeight : Layout.foldedWidth
+        return folded + max((Layout.openWidth - folded) * progress, (Layout.peekWidth - folded) * peek)
+    }
+    private var tabHeight: CGFloat {
+        guard note.edge == .top else { return Layout.tabHeight }
+        return Layout.foldedWidth + (Layout.tabHeight - Layout.foldedWidth) * max(progress, peek)
     }
 
     var body: some View {
@@ -134,15 +147,15 @@ struct Banner: View, Animatable {
         .shadow(color: .black.opacity(0.35), radius: 5, y: 3)
     }
 
-    /// Flat on the screen-edge side, rounded on the inner side. The inner bottom corner
-    /// squares off early in the unfold to meet the banner.
+    /// Flat where it touches the screen edge, rounded on the free side. The bottom corners
+    /// square off early in the unfold to meet the banner.
     private var tabShape: some Shape {
         let top = Layout.corner + (Layout.openCorner - Layout.corner) * progress
         let bottom = Layout.corner * max(0, 1 - progress * 4)
-        let left = note.edge == .left
+        let edge = note.edge
         return UnevenRoundedRectangle(
-            topLeadingRadius: left ? 0 : top, bottomLeadingRadius: left ? 0 : bottom,
-            bottomTrailingRadius: left ? bottom : 0, topTrailingRadius: left ? top : 0,
+            topLeadingRadius: edge == .right ? top : 0, bottomLeadingRadius: edge == .left ? 0 : bottom,
+            bottomTrailingRadius: edge == .right ? 0 : bottom, topTrailingRadius: edge == .left ? top : 0,
             style: .continuous)
     }
 
@@ -163,14 +176,14 @@ struct Banner: View, Animatable {
             // Laid out at full width and cropped, so the text doesn't reflow while unfolding.
             .frame(width: Layout.openWidth, height: Layout.tabHeight, alignment: .leading)
             .opacity(max(progress, peek))
-            .frame(width: width, alignment: .leading)
+            .frame(width: width, height: tabHeight, alignment: .leading)
             .clipped()
             .background {
                 ZStack(alignment: .top) {
                     paper
                     Color.black.opacity(0.10)
                     // The lighter lip where the paper folds over the top.
-                    Color.white.opacity(0.35).frame(height: 6)
+                    Color.white.opacity(0.35).frame(height: tabHeight * 6 / Layout.tabHeight)
                 }
             }
             .clipShape(tabShape)

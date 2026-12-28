@@ -28,6 +28,7 @@ final class PanelController {
     @ObservationIgnored private var isDragging = false
     @ObservationIgnored private var animationID = 0
     @ObservationIgnored private var isToggling = false
+    @ObservationIgnored private var isHovering = false
     /// The pointer is over the folded strip, so it slides out to show the title.
     private(set) var isPeeking = false
     var isDrawing = false
@@ -58,7 +59,7 @@ final class PanelController {
     /// Moves the panel to where the saved note says it belongs.
     func place(animated: Bool = false) {
         guard let note = store.note(id) else { return }
-        guard let frame = frame(for: note, size: note.isOpen ? Layout.open : Layout.folded) else { return }
+        guard let frame = frame(for: note, size: note.isOpen ? Layout.open(note.edge) : Layout.folded(note.edge)) else { return }
         move(to: frame, animated: animated)
     }
 
@@ -67,8 +68,7 @@ final class PanelController {
         guard let screen = NSScreen.screens.first(where: { $0.displayID == note.displayID })
             ?? NSScreen.screens.first else { return nil }
         return EdgeSnapper.frame(
-            edge: note.edge, y: note.y, size: size, screen: screen.visibleFrame,
-            foldedHeight: Layout.folded.height)
+            edge: note.edge, y: note.y, size: size, screen: screen.visibleFrame)
     }
 
     private func move(to frame: NSRect, animated: Bool) {
@@ -80,48 +80,62 @@ final class PanelController {
 
     func toggle() {
         guard let note = store.note(id),
-              let folded = frame(for: note, size: Layout.folded),
-              let open = frame(for: note, size: Layout.open) else { return }
+              let folded = frame(for: note, size: Layout.folded(note.edge)),
+              let open = frame(for: note, size: Layout.open(note.edge)) else { return }
         let opening = !note.isOpen
         isToggling = true
         animationID += 1
         let current = animationID
 
         // The window is full size for the whole animation; only its position moves.
-        let top = panel.frame.maxY
-        panel.setFrame(
-            NSRect(x: open.minX, y: top - open.height, width: open.width, height: open.height), display: true)
+        // It hangs from wherever the strip is, so nothing jumps.
+        func fullSize(from strip: NSRect) -> NSRect {
+            NSRect(
+                x: note.edge == .top ? strip.midX - open.width / 2 : open.minX, y: strip.maxY - open.height,
+                width: open.width, height: open.height)
+        }
+        panel.setFrame(fullSize(from: panel.frame), display: true)
         panel.orderFrontRegardless()
         if opening { panel.makeKey() }
-        var target = open
-        if !opening { target.origin.y = folded.maxY - open.height }
-        move(to: target, animated: true)
-
-        withAnimation(.easeInOut(duration: 0.45), completionCriteria: .removed) {
-            store.update(id) { $0.isOpen = opening }
-        } completion: { [weak self] in
-            // A newer click owns the window size now.
-            guard let self, self.animationID == current else { return }
-            self.isToggling = false
-            self.isPeeking = false
-            if !self.isDragging { self.place() }
+        afterResize {
+            self.move(to: opening ? open : fullSize(from: folded), animated: true)
+            withAnimation(.easeInOut(duration: 0.45), completionCriteria: .removed) {
+                self.store.update(self.id) { $0.isOpen = opening }
+            } completion: {
+                // A newer click owns the window size now.
+                guard self.animationID == current else { return }
+                self.isToggling = false
+                self.isPeeking = false
+                self.isHovering = false
+                if !self.isDragging { self.place() }
+            }
         }
     }
 
+    /// Lets SwiftUI lay out in the resized window first. Otherwise the animation also
+    /// slides the strip over from where it sat in the old, smaller window.
+    private func afterResize(_ animate: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.async { animate() }
+    }
+
     func hover(_ inside: Bool) {
-        guard let note = store.note(id), !note.isOpen, !isToggling, !isDragging, inside != isPeeking,
-              let folded = frame(for: note, size: inside ? Layout.peek : Layout.folded) else { return }
+        guard let note = store.note(id), !note.isOpen, !isToggling, !isDragging, inside != isHovering,
+              let folded = frame(for: note, size: inside ? Layout.peek(note.edge) : Layout.folded(note.edge)) else { return }
+        isHovering = inside
         animationID += 1
         let current = animationID
         if inside {
             panel.setFrame(folded, display: true)
             panel.orderFrontRegardless()
         }
-        withAnimation(.easeOut(duration: 0.18), completionCriteria: .removed) {
-            isPeeking = inside
-        } completion: { [weak self] in
-            guard let self, self.animationID == current, !inside, !self.isDragging else { return }
-            self.place()
+        afterResize {
+            guard self.animationID == current else { return }
+            withAnimation(.easeOut(duration: 0.18), completionCriteria: .removed) {
+                self.isPeeking = inside
+            } completion: {
+                guard self.animationID == current, !inside, !self.isDragging else { return }
+                self.place()
+            }
         }
     }
 
@@ -150,10 +164,10 @@ final class PanelController {
         store.update(id) {
             $0.displayID = screen.displayID
             $0.edge = EdgeSnapper.edge(mode: .current, centerX: panel.frame.midX, screen: area)
-            $0.y = EdgeSnapper.fraction(
-                top: panel.frame.maxY, screen: area, foldedHeight: Layout.folded.height)
+            $0.y = EdgeSnapper.fraction(edge: $0.edge, frame: panel.frame, screen: area)
         }
         isPeeking = false
+        isHovering = false
         place(animated: true)
     }
 
@@ -206,7 +220,7 @@ final class PanelManager {
         let count = store.notes.count
         let note = Note(
             color: count % palette.count,
-            edge: EdgeMode.current == .right ? .right : .left,
+            edge: EdgeSnapper.edge(mode: .current, centerX: -1, screen: .zero),
             y: (0.05 + 0.07 * Double(count)).truncatingRemainder(dividingBy: 0.9),
             displayID: NSScreen.main?.displayID ?? 0)
         store.add(note)
@@ -228,9 +242,10 @@ final class PanelManager {
         let mode = EdgeMode.current
         guard mode != appliedMode else { return }
         appliedMode = mode
-        guard mode != .both else { return }
-        let edge: Edge = mode == .left ? .left : .right
-        for note in store.notes where note.edge != edge {
+        for note in store.notes {
+            // In left-and-right mode, notes already on a side stay there.
+            let edge = EdgeSnapper.edge(mode: mode, centerX: note.edge == .right ? 1 : -1, screen: .zero)
+            guard edge != note.edge else { continue }
             store.update(note.id) { $0.edge = edge }
             panels[note.id]?.place(animated: true)
         }

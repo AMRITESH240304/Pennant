@@ -1,9 +1,9 @@
 import Foundation
 
-enum Edge: String, Codable { case left, right }
+enum Edge: String, Codable { case left, right, top }
 
 enum EdgeMode: String, CaseIterable {
-    case left, right, both
+    case left, right, both, top
 
     static let key = "edgeMode"
     static var current: EdgeMode {
@@ -14,7 +14,8 @@ enum EdgeMode: String, CaseIterable {
         switch self {
         case .left: "Left Edge"
         case .right: "Right Edge"
-        case .both: "Both Edges"
+        case .both: "Left and Right"
+        case .top: "Top Edge"
         }
     }
 }
@@ -26,7 +27,7 @@ struct Note: Codable, Identifiable, Equatable {
     var strokes: [[CGPoint]] = []  // drawing, in points from the top left of the banner body
     var color = 0
     var edge = Edge.left
-    var y = 0.0  // 0 = top of the usable screen, 1 = bottom
+    var y = 0.0  // place along the edge: 0 = top of the screen, 1 = bottom (left to right on the top edge)
     var displayID: UInt32 = 0
     var isOpen = false
 

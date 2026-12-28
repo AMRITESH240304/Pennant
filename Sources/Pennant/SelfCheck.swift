@@ -10,20 +10,22 @@ func selfCheck() {
     precondition(EdgeSnapper.edge(mode: .both, centerX: 590, screen: screen) == .left)
     precondition(EdgeSnapper.edge(mode: .both, centerX: 610, screen: screen) == .right)
 
-    func frame(_ edge: Edge, _ y: Double, _ size: CGSize) -> CGRect {
-        EdgeSnapper.frame(edge: edge, y: y, size: size, screen: screen, foldedHeight: Layout.folded.height)
-    }
-    for y in [0, 0.3, 1] {
-        for size in [Layout.folded, Layout.open] {
-            precondition(screen.contains(frame(.left, y, size)) && screen.contains(frame(.right, y, size)))
+    precondition(EdgeSnapper.edge(mode: .top, centerX: 110, screen: screen) == .top)
+
+    for edge in [Edge.left, .right, .top] {
+        for y in [0, 0.3, 1] {
+            let frames = [Layout.folded(edge), Layout.peek(edge), Layout.open(edge)].map {
+                EdgeSnapper.frame(edge: edge, y: y, size: $0, screen: screen)
+            }
+            precondition(frames.allSatisfy(screen.contains))
+            precondition(abs(EdgeSnapper.fraction(edge: edge, frame: frames[0], screen: screen) - y) < 0.0001)
+            if edge == .top { precondition(frames.allSatisfy { $0.maxY == 850 } && frames[0].midX == frames[1].midX) }
+            if edge == .left { precondition(frames.allSatisfy { $0.minX == 100 }) }
+            if edge == .right { precondition(frames.allSatisfy { $0.maxX == 1100 }) }
         }
-        let top = frame(.left, y, Layout.folded).maxY
-        let back = EdgeSnapper.fraction(top: top, screen: screen, foldedHeight: Layout.folded.height)
-        precondition(abs(back - y) < 0.0001)
+        let outside = CGRect(x: 5000, y: -5000, width: 20, height: 20)
+        precondition(EdgeSnapper.fraction(edge: edge, frame: outside, screen: screen) == 1)
     }
-    precondition(frame(.left, 0, Layout.folded).minX == 100)
-    precondition(frame(.right, 0, Layout.folded).maxX == 1100)
-    precondition(EdgeSnapper.fraction(top: 5000, screen: screen, foldedHeight: 48) == 0)
 
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
