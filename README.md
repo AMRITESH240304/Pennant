@@ -44,3 +44,7 @@ swift test
 The code is in `Sources/Pennant`, split into models, view models, views and services. Sizes, colours and timings are in `Constants/`.
 
 Equations are drawn with [SwiftMath](https://github.com/mgriebling/SwiftMath).
+
+## License
+
+[MIT](LICENSE)
