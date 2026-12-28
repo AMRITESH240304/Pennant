@@ -33,7 +33,7 @@ enum Layout {
 
 /// Timings, in seconds.
 enum Motion {
-    static let unfold = 0.65
+    static let unfold = 0.55
     static let fold = 0.42
     static let slide = 0.25  // the window moving along or to its edge
     static let peek = 0.18
