@@ -85,6 +85,13 @@ enum Theme {
     static let regular = font(textSize, bold: false)
     static let title = Font(font(textSize, bold: true))
 
+    /// The app's own icon. It has a clear border, so it looks about 18 points tall.
+    static let menuBarIcon: NSImage = {
+        let icon = NSImage(named: NSImage.applicationIconName)?.copy() as? NSImage ?? NSImage()
+        icon.size = NSSize(width: 22, height: 22)
+        return icon
+    }()
+
     static func font(_ size: CGFloat, bold: Bool) -> NSFont {
         NSFont(name: bold ? "Noteworthy-Bold" : "Noteworthy-Light", size: size) ?? .systemFont(ofSize: size)
     }

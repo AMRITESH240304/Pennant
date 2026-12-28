@@ -5,11 +5,13 @@ struct PennantApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        MenuBarExtra("Pennant", systemImage: "flag.fill") {
+        MenuBarExtra {
             Button("New Note") { WindowManager.shared.newNote() }
             EdgeMenu()
             Divider()
             Button("Quit Pennant") { NSApp.terminate(nil) }
+        } label: {
+            Image(nsImage: Theme.menuBarIcon).accessibilityLabel("Pennant")
         }
         Settings { SettingsView() }
         .commands {
