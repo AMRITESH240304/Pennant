@@ -34,6 +34,11 @@ struct ViewModelTests {
         model.pickColor(3)
         #expect(store.notes[0].title == "T" && store.notes[0].text == "b" && store.notes[0].color == 3 && !model.isPickingColor)
 
+        model.pickHouse("stark")
+        #expect(store.notes[0].house == "stark" && store.notes[0].color == 3)
+        model.pickColor(4)
+        #expect(store.notes[0].house == nil && store.notes[0].color == 4)
+
         model.setDrawing(true)
         model.draw(to: CGPoint(x: 1, y: 1), isNewStroke: true)
         model.draw(to: CGPoint(x: 2, y: 2), isNewStroke: false)

@@ -45,7 +45,7 @@ final class NoteWindowController {
     /// Moves the panel to where the saved note says it belongs.
     func place(animated: Bool = false) {
         guard let note = model.note else { return }
-        guard let frame = frame(for: note, size: note.isOpen ? Layout.open(note.edge) : Layout.folded(note.edge)) else { return }
+        guard let frame = frame(for: note, size: note.isOpen ? Layout.open(note.edge, isHouse: model.house != nil) : Layout.folded(note.edge)) else { return }
         move(to: frame, animated: animated)
     }
 
@@ -67,7 +67,7 @@ final class NoteWindowController {
     func toggle() {
         guard let note = model.note,
               let folded = frame(for: note, size: Layout.folded(note.edge)),
-              let open = frame(for: note, size: Layout.open(note.edge)) else { return }
+              let open = frame(for: note, size: Layout.open(note.edge, isHouse: model.house != nil)) else { return }
         let opening = !note.isOpen
         isToggling = true
         animationID += 1

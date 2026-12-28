@@ -32,7 +32,7 @@ final class Widget: NSObject {
     @MainActor static func symbol(_ name: String, _ label: String, isCheckbox: Bool = false) -> Widget {
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label)?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .medium)
-                .applying(.init(paletteColors: name.hasSuffix(".fill") ? [.white, Theme.ink] : [Theme.ink]))) ?? NSImage()
+                .applying(.init(paletteColors: name.hasSuffix(".fill") ? [Theme.inkContrast, Theme.ink] : [Theme.ink]))) ?? NSImage()
         return Widget(label, size: CGSize(width: image.size.width + 6, height: 0), isCheckbox: isCheckbox) { at in
             image.draw(
                 in: NSRect(x: at.x, y: at.y + 2 - image.size.height, width: image.size.width, height: image.size.height),

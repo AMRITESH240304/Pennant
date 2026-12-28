@@ -22,6 +22,7 @@ final class NoteViewModel {
 
     /// Nil once the note is deleted.
     var note: Note? { store.note(id) }
+    var house: House? { note?.house.flatMap { HouseStore.shared.house($0) } }
 
     var title: String {
         get { note?.title ?? "" }
@@ -54,8 +55,15 @@ final class NoteViewModel {
     func focusText() { window?.focusText() }
 
     func pickColor(_ color: Int) {
-        store.update(id) { $0.color = color }
+        store.update(id) { ($0.color, $0.house) = (color, nil) }
         isPickingColor = false
+        window?.place()  // houses are taller
+    }
+
+    func pickHouse(_ name: String) {
+        store.update(id) { $0.house = name }
+        isPickingColor = false
+        window?.place()
     }
 
     func delete() {

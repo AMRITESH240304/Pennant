@@ -24,7 +24,7 @@ enum Onboarding {
 
         #### Draw and colour
         - The pencil lets you draw anywhere. `Esc` goes back to typing
-        - The palette changes my colour
+        - The palette changes my colour, or turns me into a house banner
 
         #### Menu bar
         Click the Pennant logo for:

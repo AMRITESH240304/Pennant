@@ -5,7 +5,7 @@ import Testing
 /// What a note shows: hidden Markdown left out, widgets as ⟨label⟩. `cursor` nil means not typing.
 @MainActor
 private func shown(_ source: String, _ cursor: Int? = nil) -> String {
-    let note = NoteLayout(width: Layout.textSize.width)
+    let note = NoteLayout(width: Layout.textWidth)
     note.storage.setAttributedString(NSAttributedString(string: source))
     note.restyle(cursor: cursor.map { NSRange(location: $0, length: 0) })
     #expect(note.storage.string == source)

@@ -10,11 +10,12 @@ struct NoteView: View {
         if let note = model.note {
             BannerView(
                 progress: note.isOpen ? 1 : 0, peek: model.isPeeking ? 1 : 0, note: note, reduceMotion: reduceMotion,
+                house: model.house,
                 model: model, titleFocus: $isTitleFocused
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: note.edge == .left ? .topLeading : note.edge == .right ? .topTrailing : .top)
-            .environment(\.colorScheme, .light)
+            .environment(\.colorScheme, model.house?.isDark == true ? .dark : .light)
         }
     }
 }

@@ -68,7 +68,7 @@ final class WidgetLayoutManager: NSLayoutManager {
             guard let back = self.textStorage?.attribute(.lineBack, at: character, effectiveRange: nil) as? LineBack else { return }
             let left = origin.x + container.lineFragmentPadding, top = origin.y + rect.minY
             let right = origin.x + container.size.width - container.lineFragmentPadding
-            NSColor.black.withAlphaComponent(0.3).setFill()
+            MainActor.assumeIsolated { Theme.line }.setFill()
             for bar in back.bars { NSRect(x: left + bar, y: top, width: 3, height: rect.height).fill(using: .sourceOver) }
             if back.isRule {
                 NSRect(x: left + back.pad, y: top + rect.height / 2, width: right - left - back.pad, height: 1.5).fill(using: .sourceOver)

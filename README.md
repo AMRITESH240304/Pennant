@@ -11,7 +11,7 @@ Sticky notes for macOS that hang from the edge of your screen. Each note folds i
 - **Markdown as you type**: headings, bold, italics, lists, tick boxes, links, images and code. Click a piece to edit its source.
 - **Equations** in LaTeX, such as `$E = mc^2$`.
 - **Drawing** anywhere on a note. Press the pencil to start and `Esc` to go back to typing.
-- **Eight colours**, from the palette button.
+- **Eight colours and fifteen house banners**, from the palette button.
 - **Left, right, both sides or top** of the screen. Drag a note to move it.
 - Stays out of the way of fullscreen apps, and opens at login unless you turn that off.
 
@@ -29,6 +29,7 @@ This runs the tests, builds the app, puts it in `/Applications` and opens it. Ru
 
 - **New note**: click the Pennant logo in the menu bar, then New Note.
 - **Choose the edge**: the same menu, under Stick Notes To.
+- **Add your own banner**: put a PNG of about 460 × 811 pixels in `~/Library/Application Support/Pennant/Houses` and restart Pennant.
 - **Settings**: click Pennant in the Dock, then press `⌘,`.
 - **Delete a note**: right-click its title bar, then Delete Note.
 
@@ -46,4 +47,6 @@ Equations are drawn with [SwiftMath](https://github.com/mgriebling/SwiftMath).
 
 ## License
 
-[MIT](LICENSE)
+The code is under the [MIT license](LICENSE).
+
+The banner pictures in `Houses/` are not. They are based on the houses in *Game of Thrones*, belong to their owners, and are included for fun in a fan project. Pennant is not affiliated with or endorsed by HBO or George R. R. Martin.

@@ -6,6 +6,7 @@ struct BannerView: View, Animatable {
     var peek: Double  // 1 while the folded strip is slid out to show the title
     let note: Note
     let reduceMotion: Bool
+    let house: House?
     @Bindable var model: NoteViewModel
     var titleFocus: FocusState<Bool>.Binding
 
@@ -15,8 +16,9 @@ struct BannerView: View, Animatable {
     }
 
     private var ink: Color { Color(nsColor: Theme.ink) }
-    private var paper: Color { Palette.color(note.color) }
-    private var unroll: Unroll { Unroll(progress) }
+    private var paper: Color { house.map { Color(nsColor: $0.color) } ?? Palette.color(note.color) }
+    private var bodyHeight: CGFloat { Layout.body(isHouse: house != nil) }
+    private var unroll: Unroll { Unroll(progress, height: bodyHeight) }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
         let folded = note.edge == .top ? Layout.tabHeight : Layout.foldedWidth
@@ -35,7 +37,7 @@ struct BannerView: View, Animatable {
                 .overlay(alignment: .trailing) { if isEditable { buttons.transition(.identity) } }
             if isEditable {
                 page { editor }
-                    .overlay(alignment: .top) { if model.isPickingColor { SwatchesView(selected: note.color, onPick: model.pickColor) } }
+                    .overlay(alignment: .top) { if model.isPickingColor { SwatchesView(color: house == nil ? note.color : nil, house: note.house, onPick: model.pickColor, onPickHouse: model.pickHouse) } }
                     .transition(.identity)  // swap with the rolling cloth, never fade over them
             } else if progress > 0 {
                 if reduceMotion {
@@ -82,10 +84,10 @@ struct BannerView: View, Animatable {
             .clipped()
             .background {
                 ZStack(alignment: .top) {
-                    paper
-                    Color.black.opacity(0.10)
+                    cloth(below: 0)
+                    (house?.isDark == true ? Color.white : .black).opacity(0.10)
                     // The lighter lip where the paper folds over the top.
-                    Color.white.opacity(0.35).frame(height: tabHeight * 6 / Layout.tabHeight)
+                    Color.white.opacity(house?.isDark == true ? 0.2 : 0.35).frame(height: tabHeight * 6 / Layout.tabHeight)
                 }
             }
             .clipShape(tabShape)
@@ -99,9 +101,16 @@ struct BannerView: View, Animatable {
             )
             .contextMenu {
                 Picker("Colour", selection: Binding(
-                    get: { note.color }, set: { model.pickColor($0) })
+                    get: { house == nil ? note.color : -1 }, set: { model.pickColor($0) })
                 ) {
                     ForEach(Palette.colors.indices, id: \.self) { Text(Palette.colors[$0].name).tag($0) }
+                }
+                if !HouseStore.shared.names.isEmpty {
+                    Picker("House", selection: Binding(
+                        get: { house == nil ? "" : note.house ?? "" }, set: { model.pickHouse($0) })
+                    ) {
+                        ForEach(HouseStore.shared.names, id: \.self) { Text(HouseStore.title($0)).tag($0) }
+                    }
                 }
                 Divider()
                 Button("Delete Note", role: .destructive) { model.delete() }
@@ -141,28 +150,40 @@ struct BannerView: View, Animatable {
     }
 
     private var editor: some View {
-        LiveEditor(text: $model.text) { model.window?.textView = $0 }
+        LiveEditor(text: $model.text, isHouse: house != nil) { model.window?.textView = $0 }
             // Focus set before the note is on screen is dropped, so wait one pass.
             .onAppear { DispatchQueue.main.async { if note.isEmpty { titleFocus.wrappedValue = true } } }
     }
 
     private var picture: some View {
-        Image(nsImage: NotePicture.of(note.text)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        Image(nsImage: NotePicture.of(note.text, isHouse: house != nil, isDark: house?.isDark == true)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .foregroundStyle(ink)
-            .padding(.init(top: Layout.margin.height, leading: Layout.margin.width, bottom: Layout.tip, trailing: Layout.margin.width))
-            .frame(width: Layout.openWidth, height: Layout.bodyHeight, alignment: .topLeading)
+            .padding(.init(top: Layout.margin.height, leading: Layout.margin.width, bottom: Layout.tip(isHouse: house != nil), trailing: Layout.margin.width))
+            .frame(width: Layout.openWidth, height: bodyHeight, alignment: .topLeading)
             .frame(width: width, alignment: .leading)
-            .background(paper)
+            .background(alignment: .topLeading) { cloth(below: Layout.tabHeight) }
             .overlay(alignment: .topLeading) { drawing }
-            .clipShape(PennantShape(edge: note.edge))
+            .modifier(BannerCut(house: house, edge: note.edge))
+    }
+
+    /// The paper, or a house's picture from `below` points down.
+    @ViewBuilder private func cloth(below top: CGFloat) -> some View {
+        if let house {
+            // Laid over nothing, so the picture's size never affects the layout.
+            Color.clear.overlay(alignment: .topLeading) { Image(nsImage: house.image).offset(y: -top) }
+                .clipped()
+                .allowsHitTesting(false)  // clipping hides the rest of the picture but still catches clicks there
+        } else {
+            paper
+        }
     }
 
     private var drawing: some View {
-        DrawingView(strokes: note.strokes, isActive: model.isDrawing && isEditable) {
+        DrawingView(strokes: note.strokes, isActive: model.isDrawing && isEditable, height: bodyHeight) {
             model.draw(to: $0, isNewStroke: $1)
         }
         .frame(width: width, alignment: .leading)
@@ -182,7 +203,7 @@ struct BannerView: View, Animatable {
                         // is no line where they meet, and only turns a little darker underneath.
                         LinearGradient(
                             stops: [
-                                .init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(0.22), location: 0.35),
+                                .init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(house?.isDark == true ? 0.07 : 0.22), location: 0.35),
                                 .init(color: .black.opacity(0), location: 0.6), .init(color: .black.opacity(0.13), location: 1),
                             ], startPoint: .top, endPoint: .bottom
                         )
@@ -191,7 +212,7 @@ struct BannerView: View, Animatable {
                     .frame(width: width, height: roll.radius * 2)
                     .offset(y: roll.length - roll.radius)
             }
-            .clipShape(PennantShape(edge: note.edge))  // the roll narrows with the banner's point
+            .modifier(BannerCut(house: house, edge: note.edge))  // the roll narrows with the banner's point
             .compositingGroup()  // one shadow around both, none between them
             .scaleEffect(y: 1 - 0.03 * roll.tug, anchor: .top)
             .accessibilityHidden(true)

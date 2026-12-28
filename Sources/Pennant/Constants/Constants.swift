@@ -14,7 +14,15 @@ enum Layout {
     static let bodyHeight: CGFloat = 270
     static let tip: CGFloat = 44
     static let margin = CGSize(width: 8, height: 10)
-    static let textSize = CGSize(width: openWidth - 2 * margin.width, height: bodyHeight - tip - margin.height)
+    static let textWidth = openWidth - 2 * margin.width
+    static let houseBodyHeight: CGFloat = 371  // a whole banner picture, less the title bar
+    static let houseTip: CGFloat = 88  // its torn edge
+
+    static func body(isHouse: Bool) -> CGFloat { isHouse ? houseBodyHeight : bodyHeight }
+    static func tip(isHouse: Bool) -> CGFloat { isHouse ? houseTip : tip }
+    static func textSize(isHouse: Bool) -> CGSize {
+        CGSize(width: textWidth, height: body(isHouse: isHouse) - tip(isHouse: isHouse) - margin.height)
+    }
     static let rollRadius: CGFloat = 12  // the cloth while fully rolled up
     static let maxImageHeight: CGFloat = 200
     static let shadow: CGFloat = 14  // room for the shadow on the inner side and below
@@ -24,7 +32,7 @@ enum Layout {
         edge == .top ? window(tabHeight, foldedWidth, .top) : window(foldedWidth, tabHeight, edge)
     }
     static func peek(_ edge: Edge) -> CGSize { window(peekWidth, tabHeight, edge) }
-    static func open(_ edge: Edge) -> CGSize { window(openWidth, tabHeight + bodyHeight, edge) }
+    static func open(_ edge: Edge, isHouse: Bool = false) -> CGSize { window(openWidth, tabHeight + body(isHouse: isHouse), edge) }
 
     private static func window(_ width: CGFloat, _ height: CGFloat, _ edge: Edge) -> CGSize {
         CGSize(width: width + shadow * (edge == .top ? 2 : 1), height: height + shadow)
@@ -49,6 +57,7 @@ enum Interaction {
 enum Storage {
     static let folder = URL.applicationSupportDirectory.appending(path: "Pennant")
     static let notesFile = "notes.json"
+    static let housesFolder = "Houses"
     // UserDefaults keys
     static let edgeMode = "edgeMode"
     static let loginItemOffered = "loginItemOffered"
@@ -78,10 +87,20 @@ enum Theme {
     static let headingSizes: [CGFloat] = [22, 19, 17, 16, 15, 14]
     static let slant = 0.22  // Noteworthy has no italic
 
-    static let ink = NSColor(white: 0.12, alpha: 1)
-    static let dim = NSColor(white: 0.12, alpha: 0.4)
-    static let link = NSColor(red: 0.05, green: 0.25, blue: 0.65, alpha: 1)
-    static let codeBack = NSColor.black.withAlphaComponent(0.08)
+    static let houseFade = 0.62  // how far a house's emblem fades into the cloth
+
+    // Dark writing on paper, light writing on dark houses.
+    static let ink = color(NSColor(white: 0.12, alpha: 1), onDark: NSColor(white: 0.96, alpha: 1))
+    static let inkContrast = color(.white, onDark: NSColor(white: 0.12, alpha: 1))
+    static let dim = color(NSColor(white: 0.12, alpha: 0.4), onDark: NSColor(white: 0.96, alpha: 0.5))
+    static let link = color(
+        NSColor(red: 0.05, green: 0.25, blue: 0.65, alpha: 1), onDark: NSColor(red: 0.62, green: 0.82, blue: 1, alpha: 1))
+    static let line = color(.black.withAlphaComponent(0.3), onDark: .white.withAlphaComponent(0.4))  // quotes and rules
+    static let codeBack = color(.black.withAlphaComponent(0.08), onDark: .white.withAlphaComponent(0.14))
+
+    private static func color(_ light: NSColor, onDark dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
 
     static let regular = font(textSize, bold: false)
     static let title = Font(font(textSize, bold: true))

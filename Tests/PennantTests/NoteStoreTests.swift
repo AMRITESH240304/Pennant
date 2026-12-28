@@ -19,13 +19,14 @@ final class NoteStoreTests {
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(Note(text: old))) as? [String: Any])
         json["title"] = nil
         json["strokes"] = nil
+        #expect(json["house"] == nil)
         let note = try JSONDecoder().decode(Note.self, from: JSONSerialization.data(withJSONObject: json))
         #expect(note.title == title && note.text == text)
     }
 
     @Test func savesAndReadsBack() {
         let note = Note(
-            title: "Sprint 3", text: "one\ntwo", strokes: [[CGPoint(x: 1, y: 2.5)]], color: 2, edge: .right, y: 0.4,
+            title: "Sprint 3", text: "one\ntwo", strokes: [[CGPoint(x: 1, y: 2.5)]], color: 2, house: "stark", edge: .right, y: 0.4,
             displayID: 7, isOpen: true)
         let store = NoteStore(folder: folder)
         #expect(store.isFirstLaunch)

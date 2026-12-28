@@ -26,10 +26,21 @@ enum EquationCache {
 
     private static func draw(_ latex: String, size: CGFloat, block: Bool) -> Entry? {
         var math = MathImage(
-            latex: latex, fontSize: size, textColor: Theme.ink,
+            latex: latex, fontSize: size, textColor: .black,
             labelMode: block ? .display : .text)
         let (error, image, layout) = math.asImage()
         guard error == nil, let image, let layout, image.size.width > 0 else { return nil }
-        return Entry(image: image, descent: layout.descent)
+        // Coloured when drawn, as the same equation can be on light and dark notes.
+        let tinted = NSImage(size: image.size, flipped: false) { area in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            image.draw(in: area)
+            MainActor.assumeIsolated { Theme.ink }.setFill()
+            area.fill(using: .sourceAtop)
+            context.endTransparencyLayer()
+            return true
+        }
+        tinted.cacheMode = .never
+        return Entry(image: tinted, descent: layout.descent)
     }
 }

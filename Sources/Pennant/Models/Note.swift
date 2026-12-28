@@ -6,6 +6,7 @@ struct Note: Codable, Identifiable, Equatable {
     var text = ""
     var strokes: [[CGPoint]] = []  // drawing, in points from the top left of the banner body
     var color = 0
+    var house: String?  // a banner picture instead of the colour
     var edge = Edge.left
     var y = 0.0  // place along the edge: 0 = top of the screen, 1 = bottom (left to right on the top edge)
     var displayID: UInt32 = 0
@@ -27,6 +28,7 @@ extension Note {
         text = try c.decode(String.self, forKey: .text)
         strokes = try c.decodeIfPresent([[CGPoint]].self, forKey: .strokes) ?? []
         color = try c.decode(Int.self, forKey: .color)
+        house = try c.decodeIfPresent(String.self, forKey: .house)
         edge = try c.decode(Edge.self, forKey: .edge)
         y = try c.decode(Double.self, forKey: .y)
         displayID = try c.decode(UInt32.self, forKey: .displayID)

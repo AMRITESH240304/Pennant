@@ -21,3 +21,19 @@ struct PennantShape: Shape {
         }
     }
 }
+
+/// Cuts a note's body to the pennant, or to the torn edge of a house's picture.
+struct BannerCut: ViewModifier {
+    let house: House?
+    let edge: Edge
+
+    func body(content: Content) -> some View {
+        if let house {
+            content.mask(alignment: .topLeading) {
+                Color.clear.overlay(alignment: .topLeading) { Image(nsImage: house.image).offset(y: -Layout.tabHeight) }
+            }
+        } else {
+            content.clipShape(PennantShape(edge: edge))
+        }
+    }
+}
