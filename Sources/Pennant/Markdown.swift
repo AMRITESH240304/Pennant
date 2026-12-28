@@ -1,52 +1,85 @@
+import Foundation
 import SwiftMath
-import SwiftUI
 
-/// One piece of a note. Every source line is its own row, so a note keeps the line breaks it was typed with.
-indirect enum Block: Equatable {
-    case text(String)
-    case heading(Int, String)
-    case item(marker: String, String)
-    case task(done: Bool, line: Int, String)
-    case nested([Block])  // whatever is indented under a list item
-    case quote([Block])
-    case rule
-    case code(String)
+/// How one source line is shown. `start` and `end` are UTF-16 offsets in that line.
+struct Row: Equatable {
+    enum Kind: Equatable {
+        case text, code, rule
+        case heading(Int)
+        case bullet
+        case number(String)
+        case task(done: Bool)
+        case math(String)
+        case hidden  // code fences, heading underlines, link definitions
+        case mathRest  // later lines of an equation; the first line shows it
+    }
+    var kind = Kind.text
+    var start = 0  // the line's own words start here; anything before is Markdown
+    var end: Int?  // set when Markdown follows the words too, as in "# Title #"
+    var pad: CGFloat = 0
+    var bars: [CGFloat] = []  // where quote bars go
+    var group: ClosedRange<Int>  // lines that show their source together
+}
+
+/// Something inside a line that is drawn instead of its source.
+enum Token: Equatable {
     case math(String)
     case image(alt: String, source: String, link: String?)
 }
 
 enum Markdown {
     private struct Line {
-        let number: Int  // in the whole note, so a nested checkbox can still be ticked
+        let number: Int
         var text: String
+        var start: Int  // where `text` begins in the source line
+
+        var lead: Int { text.prefix { $0 == " " || $0 == "\t" }.count }
+        var body: String { String(text.dropFirst(lead)) }
         var trimmed: String { text.trimmingCharacters(in: .whitespaces) }
         var isBlank: Bool { trimmed.isEmpty }
-        var indent: Int { text.prefix { $0 == " " }.count }
+        /// Width of the leading space, with a tab as four.
+        var indent: Int { text.prefix(lead).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } }
+
+        func dropping(indent: Int) -> Line {
+            var width = 0, count = 0
+            for character in text.prefix(lead) where width < indent {
+                width += character == "\t" ? 4 : 1
+                count += 1
+            }
+            return dropping(count)
+        }
+        func dropping(_ count: Int) -> Line {
+            Line(number: number, text: String(text.dropFirst(count)), start: start + count)
+        }
     }
 
-    static func blocks(_ source: String) -> [Block] {
+    /// One row per source line, and the note's link definitions.
+    static func rows(_ source: String) -> ([Row], [String: String]) {
+        let raw = source.components(separatedBy: "\n")
+        var rows = raw.indices.map { Row(group: $0...$0) }
         var links: [String: String] = [:]
         var lines: [Line] = []
-        for (number, raw) in source.components(separatedBy: "\n").enumerated() {
-            if let m = raw.firstMatch(
+        for (number, text) in raw.enumerated() {
+            if let m = text.firstMatch(
                 of: #/^ {0,3}\[([^\]]+)\]:\s+(<[^>]+>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/#) {
-                links[m.1.lowercased()] = String(m.2)
-                continue
+                links[m.1.lowercased()] = m.2.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+                rows[number].kind = .hidden
+            } else {
+                lines.append(Line(number: number, text: text, start: 0))
             }
-            // Tabs count as four spaces where they set the structure.
-            let lead = raw.prefix { $0 == " " || $0 == "\t" }
-            lines.append(Line(
-                number: number, text: String(lead).replacing("\t", with: "    ") + String(raw.dropFirst(lead.count))))
         }
-        return blocks(lines, links)
+        parse(lines, pad: 0, bars: [], into: &rows)
+        return (rows, links)
     }
 
-    private static func blocks(_ lines: [Line], _ links: [String: String]) -> [Block] {
-        var result: [Block] = []
+    private static func parse(_ lines: [Line], pad: CGFloat, bars: [CGFloat], into rows: inout [Row]) {
         var count: Int?  // number of the last item, while inside a numbered list
         var i = 0
 
-        func resolved(_ text: some StringProtocol) -> String { resolveLinks(String(text), links) }
+        func set(_ line: Line, _ kind: Row.Kind, start: Int, end: Int? = nil, group: ClosedRange<Int>? = nil) {
+            rows[line.number] = Row(
+                kind: kind, start: start, end: end, pad: pad, bars: bars, group: group ?? line.number...line.number)
+        }
 
         /// Everything indented under the list item on line `i`, with that indent removed.
         func children(of item: Line) -> [Line] {
@@ -57,21 +90,24 @@ enum Markdown {
             }
             let found = lines[(i + 1)..<end]
             guard let first = found.first(where: { !$0.isBlank }) else { return [] }
-            let cut = item.indent + min(first.indent - item.indent, 4)
-            return found.map { Line(number: $0.number, text: String($0.text.dropFirst(min(cut, $0.indent)))) }
+            return found.map { $0.dropping(indent: item.indent + min(first.indent - item.indent, 4)) }
         }
 
         while i < lines.count {
-            let line = lines[i], text = line.text, trimmed = line.trimmed
+            let line = lines[i], body = line.body, trimmed = line.trimmed
+            let bodyStart = line.start + line.lead
             let previousCount = count
             if !line.isBlank { count = nil }
+            func offset(_ index: String.Index) -> Int { bodyStart + body.utf16.distance(from: body.startIndex, to: index) }
 
             if let fence = ["```", "~~~"].first(where: trimmed.hasPrefix),
                let end = lines[(i + 1)...].firstIndex(where: { $0.trimmed == fence }) {
-                result += lines[(i + 1)..<end].map { .code($0.text) }
+                let group = line.number...lines[end].number
+                for k in i...end { set(lines[k], k == i || k == end ? .hidden : .code, start: lines[k].start, group: group) }
                 i = end
             } else if let (latex, end) = displayMath(lines, i) {
-                result.append(.math(latex))
+                let group = line.number...lines[end].number
+                for k in i...end { set(lines[k], k == i ? .math(latex) : .mathRest, start: lines[k].start, group: group) }
                 i = end
             } else if line.indent >= 4, !line.isBlank, i == 0 || lines[i - 1].isBlank {
                 var end = i
@@ -79,87 +115,46 @@ enum Markdown {
                     guard lines[k].indent >= 4 else { break }
                     end = k
                 }
-                result += lines[i...end].map { .code(String($0.text.dropFirst(4))) }
+                for k in i...end { set(lines[k], .code, start: lines[k].dropping(indent: 4).start) }
                 i = end
-            } else if let m = trimmed.firstMatch(of: #/^(#{1,6})\s+(.+?)(?:\s+#+)?$/#) {
-                result.append(.heading(m.1.count, resolved(m.2)))
+            } else if let m = body.firstMatch(of: #/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/#) {
+                set(line, .heading(m.1.count), start: offset(m.2.startIndex), end: offset(m.2.endIndex))
             } else if trimmed.contains(#/^(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/#) {
-                result.append(.rule)
+                set(line, .rule, start: bodyStart)
             } else if trimmed.hasPrefix(">") {
                 let end = lines[i...].firstIndex { !$0.trimmed.hasPrefix(">") } ?? lines.count
-                result.append(.quote(blocks(lines[i..<end].map {
-                    let inside = $0.trimmed.dropFirst()
-                    return Line(number: $0.number, text: String(inside.hasPrefix(" ") ? inside.dropFirst() : inside))
-                }, links)))
+                parse(lines[i..<end].map {
+                    let inside = $0.dropping($0.lead + 1)
+                    return inside.text.hasPrefix(" ") ? inside.dropping(1) : inside
+                }, pad: pad + 12, bars: bars + [pad], into: &rows)
                 i = end - 1
-            } else if let m = trimmed.firstMatch(of: #/^(?:[-*+]|(\d{1,9})([.)]))\s+(?:\[([ xX])\]\s+)?(.+)$/#) {
+            } else if let m = body.firstMatch(of: #/^(?:[-*+]|(\d{1,9})([.)]))\s+(?:\[([ xX])\]\s+)?(.*)$/#) {
+                let words = offset(m.4.startIndex)
                 if let digits = m.1, let delimiter = m.2 {
                     // Lists count up from their first number, whatever the later ones say.
                     let number = previousCount.map { $0 + 1 } ?? Int(digits)!
                     count = number
-                    let box = m.3.map { "[\($0)] " } ?? ""
-                    result.append(.item(marker: "\(number)\(delimiter)", box + resolved(m.4)))
+                    set(line, .number("\(number)\(delimiter)"), start: m.3.map { offset($0.startIndex) - 1 } ?? words)
                 } else if let box = m.3 {
-                    result.append(.task(done: box != " ", line: line.number, resolved(m.4)))
+                    set(line, .task(done: box != " "), start: words)
                 } else {
-                    result.append(.item(marker: "•", resolved(m.4)))
+                    set(line, .bullet, start: words)
                 }
                 let inside = children(of: line)
-                if !inside.isEmpty {
-                    result.append(.nested(blocks(inside, links)))
-                    i += inside.count
-                }
+                parse(inside, pad: pad + 14, bars: bars, into: &rows)
+                i += inside.count
             } else if isBareMath(trimmed) {
-                result.append(.math(trimmed))
+                set(line, .math(trimmed), start: line.start)
             } else if !line.isBlank, i + 1 < lines.count,
                       let m = lines[i + 1].trimmed.wholeMatch(of: #/=+|-{2,}/#) {
-                result.append(.heading(m.output.first == "=" ? 1 : 2, resolved(trimmed)))
+                set(line, .heading(m.output.first == "=" ? 1 : 2), start: bodyStart)
+                set(lines[i + 1], .hidden, start: lines[i + 1].start, group: line.number...lines[i + 1].number)
                 i += 1
             } else {
-                result += splitImages(resolved(trimmed))
+                set(line, .text, start: line.start)
             }
             i += 1
         }
-        return result
-    }
-
-    /// `[words][label]` and `[label]` become ordinary links once the label is defined somewhere in the note.
-    private static func resolveLinks(_ text: String, _ links: [String: String]) -> String {
-        guard !links.isEmpty else { return text }
-        return text.replacing(#/(`[^`]*`)|\[([^\[\]]+)\](?: ?\[([^\[\]]*)\])?(?!\()/#) { m in
-            guard m.1 == nil, let words = m.2 else { return String(m.0) }
-            let label = m.3.flatMap { $0.isEmpty ? nil : $0 } ?? words
-            return links[label.lowercased()].map { "[\(words)](\($0))" } ?? String(m.0)
-        }
-    }
-
-    /// Pictures get a row of their own, with any words around them on the rows before and after.
-    private static func splitImages(_ line: String) -> [Block] {
-        let target = #/!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\)/#
-        let linked = #/\[!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\)\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\)/#
-        func bare(_ url: Substring) -> String { url.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
-
-        var found: [(Range<String.Index>, Block)] = line.matches(of: linked).map {
-            ($0.range, .image(alt: String($0.1), source: bare($0.2), link: bare($0.3)))
-        }
-        for m in line.matches(of: target) where !found.contains(where: { $0.0.overlaps(m.range) }) {
-            found.append((m.range, .image(alt: String(m.1), source: bare(m.2), link: nil)))
-        }
-        guard !found.isEmpty, !line.contains("`") else { return [.text(line)] }
-
-        var result: [Block] = []
-        var rest = line.startIndex
-        func addText(upTo end: String.Index) {
-            let words = line[rest..<end].trimmingCharacters(in: .whitespaces)
-            if !words.isEmpty { result.append(.text(words)) }
-        }
-        for (range, image) in found.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
-            addText(upTo: range.lowerBound)
-            result.append(image)
-            rest = range.upperBound
-        }
-        addText(upTo: line.endIndex)
-        return result
     }
 
     /// `$$ … $$` or `\[ … \]`, on one line or several.
@@ -185,7 +180,7 @@ enum Markdown {
 
     /// An equation pasted without dollar signs: it has LaTeX in it, no ordinary words, and it parses.
     private static func isBareMath(_ text: String) -> Bool {
-        guard looksLikeMath(text), !text.contains("$"), !text.contains("`") else { return false }
+        guard looksLikeMath(text), !text.contains("</"), !text.contains("$"), !text.contains("`") else { return false }
         let letters = text
             .replacing(#/\\(?:text|mathrm|operatorname|begin|end)\{[^}]*\}/#, with: " ")
             .replacing(#/\\[A-Za-z]+/#, with: " ")
@@ -203,271 +198,153 @@ enum Markdown {
         return MTMathListBuilder.build(fromString: latex, error: &error) != nil && error == nil
     }
 
-    /// Ticks or unticks the checkbox on one line, leaving everything else as typed.
-    static func toggleTask(_ source: String, line: Int) -> String {
-        var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(line),
-              let m = lines[line].firstMatch(of: #/^[\s>]*[-*+]\s+\[([ xX])\]/#) else { return source }
-        lines[line].replaceSubrange(m.1.startIndex..<m.1.endIndex, with: m.1 == " " ? "x" : " ")
-        return lines.joined(separator: "\n")
-    }
+    // MARK: Inside a line
 
-    /// The everyday inline tags. Any other HTML is shown as typed.
-    private static func htmlToMarkdown(_ text: Substring) -> String {
-        guard text.contains("<") else { return String(text) }
-        return String(text)
-            .replacing(#/<a\s+href="([^"]+)"[^>]*>(.*?)<\/a>/#.ignoresCase()) { "[\($0.2)](<\($0.1)>)" }
-            .replacing(#/<\/?(?:strong|b)>/#.ignoresCase(), with: "**")
-            .replacing(#/<\/?(?:em|i)>/#.ignoresCase(), with: "*")
-            .replacing(#/<\/?(?:del|s)>/#.ignoresCase(), with: "~~")
-            .replacing(#/<\/?code>/#.ignoresCase(), with: "`")
-            .replacing(#/<br\s*\/?>/#.ignoresCase(), with: "\n")
-    }
-
-    /// Swaps inline equations for private-use characters, so Markdown never touches the LaTeX inside.
+    /// Finds the equations and pictures in a line.
     /// A dollar sign only opens an equation when it hugs its contents and no digit follows the
     /// closing one, so "$5 and $10" stays money.
-    static func pullMath(_ source: String) -> (String, [Character: String]) {
-        var found: [Character: String] = [:]
-        let pattern = #/(``.+?``|`[^`]*`|\\[$])|\\\((\s*\S.*?)\\\)|\$\$(.+?)\$\$|\$(?![\s$])([^$`]*?[^\s$\\`])\$(?!\d)/#
-        func mark(_ latex: Substring) -> String {
-            guard found.count < 6000 else { return String(latex) }
-            let mark = Character(UnicodeScalar(0xE000 + UInt32(found.count))!)
-            found[mark] = String(latex)
-            return String(mark)
+    static func tokens(_ source: String, _ links: [String: String] = [:]) -> [(range: Range<String.Index>, token: Token)] {
+        let code = #/``.+?``|`[^`]*`|\\\$/#
+        let picture = #/(\[)?!\[([^\]]*)\](?:\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\)|\[([^\]]+)\])(?:\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+"[^"]*")?\s*\))?/#
+        let math = #/\\\((\s*\S.*?)\\\)|\$\$(.+?)\$\$|\$(?![\s$])([^$`]*?[^\s$\\`])\$(?!\d)/#
+        func bare(_ url: Substring) -> String { url.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
+
+        var taken = source.matches(of: code).map(\.range)
+        var found: [(range: Range<String.Index>, token: Token)] = []
+        func add(_ range: Range<String.Index>, _ token: Token) {
+            guard !taken.contains(where: { $0.overlaps(range) }) else { return }
+            taken.append(range)
+            found.append((range, token))
         }
-        // Outside delimiters: a whole column or phrase that is an equation, else single terms like x^{2}.
-        func markBare(_ gap: Substring) -> String {
-            let plain = htmlToMarkdown(gap)
-            guard plain.contains("\\") || plain.contains("^") || plain.contains("_{") else { return plain }
-            return plain.replacing(#/[^\s|]+(?:[ ][^\s|]+)*/#) { phrase in
-                if isBareMath(String(phrase.output)) { return mark(phrase.output) }
-                return String(phrase.output).replacing(#/(?:\{(?:[^{}]|\{[^{}]*\})*\}|[^\s{}])+/#) { term in
-                    !term.output.contains("://") && looksLikeMath(String(term.output)) && isValid(String(term.output)) ? mark(term.output) : String(term.output)
+        for m in source.matches(of: picture) {
+            guard let address = m.3.map(bare) ?? m.4.flatMap({ links[$0.lowercased()] }) else { continue }
+            let isLinked = m.1 != nil && m.5 != nil
+            let start = m.1 != nil && !isLinked ? source.index(after: m.range.lowerBound) : m.range.lowerBound
+            add(start..<m.range.upperBound, .image(alt: String(m.2), source: address, link: isLinked ? m.5.map(bare) : nil))
+        }
+        for m in source.matches(of: math) { add(m.range, .math(String(m.1 ?? m.2 ?? m.3 ?? ""))) }
+
+        // LaTeX without dollar signs: a whole column or phrase that is an equation, else single terms like x^{2}.
+        if source.contains("\\") || source.contains("^") || source.contains("_{") {
+            var gaps: [Range<String.Index>] = []
+            var rest = source.startIndex
+            for range in taken.sorted(by: { $0.lowerBound < $1.lowerBound }) where range.lowerBound >= rest {
+                gaps.append(rest..<range.lowerBound)
+                rest = range.upperBound
+            }
+            gaps.append(rest..<source.endIndex)
+            for phrase in gaps.flatMap({ source[$0].matches(of: #/[^\s|]+(?:[ ][^\s|]+)*/#) }) {
+                if isBareMath(String(phrase.output)) {
+                    add(phrase.range, .math(String(phrase.output)))
+                } else {
+                    for term in phrase.output.matches(of: #/(?:\{(?:[^{}]|\{[^{}]*\})*\}|[^\s{}<>])+/#)
+                    where !term.output.contains("://") && looksLikeMath(String(term.output)) && isValid(String(term.output)) {
+                        add(term.range, .math(String(term.output)))
+                    }
                 }
             }
         }
-        var text = ""
-        var rest = source.startIndex
-        for m in source.matches(of: pattern) {
-            text += markBare(source[rest..<m.range.lowerBound])
-            text += (m.2 ?? m.3 ?? m.4).map(mark) ?? String(m.0)  // no capture: inline code, left alone
+        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    }
+
+    struct Span {
+        enum Look { case plain, marker, styled }
+        var look = Look.marker
+        var intent: InlinePresentationIntent = []
+        var link: URL?
+        var token: Token?  // on the first character of a token
+        var isInToken = false
+    }
+
+    /// What each character of a line is: words, styled words, or Markdown to hide. Apple's parser
+    /// decides what the line says; matching its words back to the source shows which characters
+    /// were Markdown. Nil if they can't be matched, so the source is shown.
+    static func spans(_ source: String, _ links: [String: String]) -> [Span]? {
+        let characters = Array(source)
+        var spans = Array(repeating: Span(), count: characters.count)
+        let found = tokens(source, links)
+        guard found.count < 6000 else { return nil }
+
+        // Stand-ins keep Markdown away from the LaTeX and addresses inside tokens.
+        var marked = "", rest = source.startIndex
+        var places: [Character: (Range<Int>, Token)] = [:]
+        for (n, item) in found.enumerated() {
+            let mark = Character(UnicodeScalar(0xE000 + UInt32(n))!)
+            marked += source[rest..<item.range.lowerBound] + String(mark)
+            let start = source.distance(from: source.startIndex, to: item.range.lowerBound)
+            places[mark] = (start..<start + source.distance(from: item.range.lowerBound, to: item.range.upperBound), item.token)
+            rest = item.range.upperBound
+        }
+        marked = resolveLinks(htmlToMarkdown(marked + source[rest...]), links)
+        guard let parsed = try? AttributedString(
+            markdown: marked, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return nil }
+
+        var at = 0
+        var openLink: URL?
+        for run in parsed.runs {
+            if openLink != nil, run.link != openLink { at = skipAddress(characters, at) }
+            openLink = run.link
+            let intent = run.inlinePresentationIntent ?? []
+            for character in parsed[run.range].characters {
+                if let (range, token) = places[character] {
+                    for k in range { spans[k] = Span(look: .styled, intent: intent, link: run.link, isInToken: true) }
+                    spans[range.lowerBound].token = token
+                    at = range.upperBound
+                } else if character != "\n" {  // a <br>
+                    while at < characters.count, characters[at] != character { at += 1 }
+                    guard at < characters.count else { return nil }
+                    spans[at] = Span(look: intent.isEmpty && run.link == nil ? .plain : .styled, intent: intent, link: run.link)
+                    at += 1
+                }
+            }
+        }
+        return spans
+    }
+
+    /// Steps over the `](address "title")` or `][label]` after a link's words.
+    private static func skipAddress(_ text: [Character], _ start: Int) -> Int {
+        var at = start
+        while at < text.count, "*_~`".contains(text[at]) { at += 1 }
+        guard at + 1 < text.count, text[at] == "]", text[at + 1] == "(" || text[at + 1] == "[" else { return start }
+        let open = text[at + 1], close: Character = open == "(" ? ")" : "]"
+        var depth = 0, inTitle = false
+        for k in (at + 1)..<text.count {
+            if text[k] == "\"" { inTitle.toggle() }
+            if inTitle { continue }
+            if text[k] == open { depth += 1 }
+            if text[k] == close { depth -= 1 }
+            if depth == 0 { return k + 1 }
+        }
+        return start
+    }
+
+    /// `[words][label]` and `[label]` become ordinary links once the label is defined somewhere in the note.
+    private static func resolveLinks(_ text: String, _ links: [String: String]) -> String {
+        guard !links.isEmpty else { return text }
+        return text.replacing(#/(`[^`]*`)|\[([^\[\]]+)\](?: ?\[([^\[\]]*)\])?(?!\()/#) { m in
+            guard m.1 == nil, let words = m.2 else { return String(m.0) }
+            let label = m.3.flatMap { $0.isEmpty ? nil : $0 } ?? words
+            return links[label.lowercased()].map { "[\(words)](<\($0)>)" } ?? String(m.0)
+        }
+    }
+
+    /// The everyday inline tags, outside code. Any other HTML is shown as typed.
+    private static func htmlToMarkdown(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        func convert(_ part: Substring) -> String {
+            String(part)
+                .replacing(#/<a\s+href="([^"]+)"[^>]*>(.*?)<\/a>/#.ignoresCase()) { "[\($0.2)](<\($0.1)>)" }
+                .replacing(#/<\/?(?:strong|b)>/#.ignoresCase(), with: "**")
+                .replacing(#/<\/?(?:em|i)>/#.ignoresCase(), with: "*")
+                .replacing(#/<\/?(?:del|s)>/#.ignoresCase(), with: "~~")
+                .replacing(#/<\/?code>/#.ignoresCase(), with: "`")
+                .replacing(#/<br\s*\/?>/#.ignoresCase(), with: "\n")
+        }
+        var result = "", rest = text.startIndex
+        for m in text.matches(of: #/``.+?``|`[^`]*`/#) {
+            result += convert(text[rest..<m.range.lowerBound]) + m.output
             rest = m.range.upperBound
         }
-        text += markBare(source[rest...])
-        while text.hasSuffix("\n") { text.removeLast() }  // a <br> at the end of a line that already ends
-        return (text, found)
-    }
-}
-
-@MainActor
-enum MathCache {
-    struct Entry {
-        let image: NSImage
-        let descent: CGFloat
-    }
-    private static var entries: [String: Entry?] = [:]
-
-    /// Nil when the LaTeX cannot be read; the caller shows the source instead.
-    static func equation(_ latex: String, size: CGFloat, block: Bool) -> Entry? {
-        let key = "\(size)|\(block)|\(latex)"
-        if let known = entries[key] { return known }
-        if entries.count > 500 { entries.removeAll() }
-        var entry = draw(latex, size: size, block: block)
-        // Shrink anything wider than the note.
-        if let width = entry?.image.size.width, width > NoteText.lineWidth {
-            entry = draw(latex, size: size * NoteText.lineWidth / width * 0.98, block: block)
-        }
-        entries[key] = .some(entry)
-        return entry
-    }
-
-    private static func draw(_ latex: String, size: CGFloat, block: Bool) -> Entry? {
-        var math = MathImage(
-            latex: latex, fontSize: size, textColor: NSColor(white: 0.12, alpha: 1),
-            labelMode: block ? .display : .text)
-        let (error, image, layout) = math.asImage()
-        guard error == nil, let image, let layout, image.size.width > 0 else { return nil }
-        return Entry(image: image, descent: layout.descent)
-    }
-}
-
-enum NoteText {
-    static let size: CGFloat = 15
-    static let lineWidth: CGFloat = 200
-    static let regular = Font.custom("Noteworthy-Light", size: size)
-
-    /// Noteworthy has no italic, so slant it.
-    static func font(size: CGFloat, bold: Bool, italic: Bool) -> Font {
-        var slant = CGAffineTransform(a: 1, b: 0, c: italic ? 0.22 : 0, d: 1, tx: 0, ty: 0)
-        return Font(CTFontCreateWithName((bold ? "Noteworthy-Bold" : "Noteworthy-Light") as CFString, size, &slant))
-    }
-
-    @MainActor
-    static func inline(_ source: String, size: CGFloat = size, bold: Bool = false) -> Text {
-        let (marked, equations) = Markdown.pullMath(source)
-        let parsed = (try? AttributedString(
-            markdown: marked, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(marked)
-        var result = Text("")
-        for run in parsed.runs {
-            let intent = run.inlinePresentationIntent ?? []
-            func styled(_ string: String) -> Text {
-                var piece = AttributedString(string)
-                piece.font = intent.contains(.code)
-                    ? .system(size: size * 0.85, design: .monospaced)
-                    : font(size: size, bold: bold || intent.contains(.stronglyEmphasized),
-                           italic: intent.contains(.emphasized))
-                if intent.contains(.code) { piece.backgroundColor = .black.opacity(0.08) }
-                if intent.contains(.strikethrough) { piece.strikethroughStyle = .single }
-                if let link = run.link {
-                    piece.link = link
-                    piece.underlineStyle = .single
-                }
-                return Text(piece)
-            }
-            var plain = ""
-            for character in parsed[run.range].characters {
-                guard let latex = equations[character] else {
-                    plain.append(character)
-                    continue
-                }
-                result = result + styled(plain)
-                plain = ""
-                if let math = MathCache.equation(latex, size: size, block: false) {
-                    result = result + Text(Image(nsImage: math.image)).baselineOffset(-math.descent)
-                } else {
-                    result = result + styled("$\(latex)$").foregroundColor(.red)
-                }
-            }
-            result = result + styled(plain)
-        }
-        return result
-    }
-}
-
-/// Pictures from the web or from a file on this Mac, loaded once each.
-@MainActor @Observable
-final class ImageStore {
-    static let shared = ImageStore()
-    private var images: [String: NSImage] = [:]
-    @ObservationIgnored private var requested: Set<String> = []
-
-    func image(_ source: String) -> NSImage? { images[source] }
-
-    func load(_ source: String) async {
-        guard requested.insert(source).inserted else { return }
-        if source.hasPrefix("https://"), let url = URL(string: source) {
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else {
-                requested.remove(source)  // offline: try again next time the note opens
-                return
-            }
-            images[source] = NSImage(data: data)
-        } else {
-            let path = source.hasPrefix("file://") ? URL(string: source)?.path ?? source : source
-            images[source] = NSImage(contentsOfFile: NSString(string: path).expandingTildeInPath)
-        }
-    }
-}
-
-private struct NoteImage: View {
-    let alt: String
-    let source: String
-
-    var body: some View {
-        Group {
-            if let image = ImageStore.shared.image(source) {
-                let scale = min(1, NoteText.lineWidth / image.size.width, 200 / image.size.height)
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: image.size.width * scale, maxHeight: image.size.height * scale)
-                    .accessibilityLabel(alt)
-            } else {
-                Label(alt.isEmpty ? "Image" : alt, systemImage: "photo").font(NoteText.regular).opacity(0.6)
-            }
-        }
-        .padding(.vertical, 3)
-        .task { await ImageStore.shared.load(source) }
-    }
-}
-
-/// The formatted note. Compared by text only, so the fold animation doesn't format it again on every frame.
-struct MarkdownView: View, Equatable {
-    let text: String
-    let onToggle: (Int) -> Void
-
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text }
-
-    var body: some View {
-        BlockList(blocks: Markdown.blocks(text), onToggle: onToggle)
-            .tint(Color(red: 0.05, green: 0.25, blue: 0.65))
-    }
-}
-
-private struct BlockList: View {
-    let blocks: [Block]
-    let onToggle: (Int) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { row($0.element) }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    @ViewBuilder
-    private func row(_ block: Block) -> some View {
-        switch block {
-        case .text(let line):
-            NoteText.inline(line.isEmpty ? " " : line)
-        case .heading(let level, let line):
-            NoteText.inline(line, size: [22, 19, 17, 16, 15, 14][level - 1], bold: true)
-        case .item(let marker, let line):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker).font(NoteText.regular)
-                NoteText.inline(line)
-            }
-        case .task(let done, let line, let label):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Button { onToggle(line) } label: {
-                    Image(systemName: done ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 13, weight: .medium))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(done ? "Done" : "Not done")
-                NoteText.inline(label).strikethrough(done).opacity(done ? 0.55 : 1)
-            }
-        case .nested(let blocks):
-            BlockList(blocks: blocks, onToggle: onToggle).padding(.leading, 14)
-        case .quote(let blocks):
-            BlockList(blocks: blocks, onToggle: onToggle)
-                .opacity(0.8)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) { Color.black.opacity(0.3).frame(width: 3) }
-        case .rule:
-            Color.black.opacity(0.35).frame(height: 1.5).padding(.vertical, 9)
-        case .code(let line):
-            Text(line.isEmpty ? " " : line)
-                .font(.system(size: 12, design: .monospaced))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-                .background(.black.opacity(0.08))
-        case .math(let latex):
-            if let math = MathCache.equation(latex, size: 18, block: true) {
-                Image(nsImage: math.image).resizable().scaledToFit()
-                    .frame(maxWidth: math.image.size.width, maxHeight: math.image.size.height)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .accessibilityLabel("Equation: \(latex)")
-            } else {
-                Text(latex).font(.system(size: 12, design: .monospaced)).foregroundStyle(.red)
-            }
-        case .image(let alt, let source, let link):
-            if let link, let url = URL(string: link) {
-                Link(destination: url) { NoteImage(alt: alt, source: source) }
-            } else {
-                NoteImage(alt: alt, source: source)
-            }
-        }
+        return result + convert(text[rest...])
     }
 }

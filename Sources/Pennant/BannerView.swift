@@ -7,9 +7,11 @@ enum Layout {
     static let openCorner: CGFloat = 12
     static let openWidth: CGFloat = 230
     static let peekWidth: CGFloat = 150
-    static let titleWidth: CGFloat = 130  // leaves room for the buttons, and for the arrow to click and drag
+    static let titleWidth: CGFloat = 118  // leaves room for the buttons, and for the arrow to click and drag
     static let bodyHeight: CGFloat = 270
     static let tip: CGFloat = 44
+    static let margin = CGSize(width: 8, height: 10)
+    static let textSize = CGSize(width: openWidth - 2 * margin.width, height: bodyHeight - tip - margin.height)
     static let shadow: CGFloat = 14  // room for the shadow on the inner side and below
 
     // Window sizes. On the top edge the strip lies flat and has a shadow on both sides.
@@ -30,6 +32,9 @@ let palette: [(name: String, color: Color)] = [
     ("Blue", Color(red: 0.70, green: 0.86, blue: 0.95)),
     ("Pink", Color(red: 0.96, green: 0.65, blue: 0.80)),
     ("Green", Color(red: 0.71, green: 0.88, blue: 0.62)),
+    ("Purple", Color(red: 0.80, green: 0.73, blue: 0.95)),
+    ("Orange", Color(red: 1.00, green: 0.76, blue: 0.42)),
+    ("White", Color(red: 0.97, green: 0.96, blue: 0.93)),
 ]
 
 private let ink = Color(white: 0.12)
@@ -57,20 +62,18 @@ struct Pennant: Shape {
     }
 }
 
-enum Field { case title, text }
-
 struct NoteView: View {
     let store: NoteStore
     let controller: PanelController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var focus: Field?
+    @FocusState private var isTitleFocused: Bool
 
     var body: some View {
         if let note = store.note(controller.id) {
             Banner(
                 progress: note.isOpen ? 1 : 0, peek: controller.isPeeking ? 1 : 0, note: note, reduceMotion: reduceMotion,
                 title: binding(\.title), text: binding(\.text),
-                strokes: binding(\.strokes), isDrawing: Bindable(controller).isDrawing, focus: $focus,
+                strokes: binding(\.strokes), isDrawing: Bindable(controller).isDrawing, titleFocus: $isTitleFocused,
                 controller: controller
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity,
@@ -78,11 +81,7 @@ struct NoteView: View {
             .environment(\.colorScheme, .light)
             .onChange(of: note.isOpen) {
                 controller.isDrawing = false
-                controller.isEditingText = false
-            }
-            .onChange(of: focus) { old, new in
-                if new == .text { controller.isEditingText = true }
-                if old == .text && new != .text { controller.isEditingText = false }
+                controller.isPickingColor = false
             }
         }
     }
@@ -117,7 +116,7 @@ struct Banner: View, Animatable {
     @Binding var text: String
     @Binding var strokes: [[CGPoint]]
     @Binding var isDrawing: Bool
-    var focus: FocusState<Field?>.Binding
+    var titleFocus: FocusState<Bool>.Binding
     let controller: PanelController
 
     var animatableData: AnimatablePair<Double, Double> {
@@ -126,7 +125,6 @@ struct Banner: View, Animatable {
     }
 
     private var paper: Color { palette[min(max(note.color, 0), palette.count - 1)].color }
-    private var isTyping: Bool { controller.isEditingText || text.isEmpty }
     private var isEditable: Bool { progress == 1 && note.isOpen }
     private var width: CGFloat {
         let folded = note.edge == .top ? Layout.tabHeight : Layout.foldedWidth
@@ -143,10 +141,12 @@ struct Banner: View, Animatable {
                 .overlay(alignment: .leading) { if isEditable { titleField.transition(.identity) } }
                 .overlay(alignment: .trailing) { if isEditable { drawingButtons.transition(.identity) } }
             if isEditable {
-                page { if isTyping { editor } else { formatted } }.transition(.identity)  // swap with the strips, never fade over them
+                page { editor }
+                    .overlay(alignment: .top) { if controller.isPickingColor { swatches } }
+                    .transition(.identity)  // swap with the strips, never fade over them
             } else if progress > 0 {
                 if reduceMotion {
-                    page { staticText.clipped() }.opacity(progress).transition(.identity)
+                    page { picture }.opacity(progress).transition(.identity)
                 } else {
                     foldedStrips.transition(.identity)
                 }
@@ -225,74 +225,64 @@ struct Banner: View, Animatable {
             .textFieldStyle(.plain)
             .font(handwriting)
             .foregroundStyle(ink)
-            .focused(focus, equals: .title)
-            .onSubmit { startTyping() }
+            .focused(titleFocus)
+            .onSubmit { controller.focusText() }
             .frame(width: Layout.titleWidth)
             .padding(.leading, 12)
     }
 
     private var drawingButtons: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             if isDrawing {
                 Button("Undo last stroke", systemImage: "arrow.uturn.backward") { strokes.removeLast() }
                     .disabled(strokes.isEmpty)
             }
             Button(isDrawing ? "Stop drawing" : "Draw", systemImage: isDrawing ? "pencil.circle.fill" : "pencil") {
-                isDrawing.toggle()
-                focus.wrappedValue = nil
-                controller.isEditingText = false
+                controller.setDrawing(!isDrawing)
             }
+            Button("Colour", systemImage: "paintpalette") { controller.isPickingColor.toggle() }
         }
         .buttonStyle(NoteButtonStyle())
         .padding(.trailing, 28)  // clear of the fold arrow
     }
 
     private var editor: some View {
-        TextEditor(text: $text)
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.never)
-            .focused(focus, equals: .text)
-            .accessibilityLabel("Note text")
-            // Focus set before the text view joins the window is dropped, so wait one pass.
-            .onAppear {
-                DispatchQueue.main.async { focus.wrappedValue = note.isEmpty ? .title : .text }
-            }
-            .onKeyPress(.escape) {
-                focus.wrappedValue = nil
-                controller.isEditingText = false
-                return .handled
-            }
+        LiveEditor(text: $text, controller: controller)
+            // Focus set before the note is on screen is dropped, so wait one pass.
+            .onAppear { DispatchQueue.main.async { if note.isEmpty { titleFocus.wrappedValue = true } } }
     }
 
-    private func startTyping() {
-        controller.isEditingText = true
-        focus.wrappedValue = .text  // when the editor is already there; otherwise it takes focus as it appears
+    private var picture: some View {
+        Image(nsImage: NotePicture.of(text)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var formatted: some View {
-        ScrollView {
-            staticText
-                .frame(minHeight: Layout.bodyHeight - Layout.tip - 10, alignment: .topLeading)
-                .contentShape(Rectangle())
-                .onTapGesture { startTyping() }
-                .accessibilityAction(named: "Edit") { startTyping() }
+    private var swatches: some View {
+        HStack(spacing: 7) {
+            ForEach(palette.indices, id: \.self) { i in
+                Button {
+                    controller.setColor(i)
+                    controller.isPickingColor = false
+                } label: {
+                    Circle().fill(palette[i].color)
+                        .overlay { Circle().strokeBorder(ink.opacity(i == note.color ? 0.9 : 0.25), lineWidth: i == note.color ? 2 : 1) }
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(palette[i].name)
+                .accessibilityAddTraits(i == note.color ? .isSelected : [])
+            }
         }
-        .scrollIndicators(.never)
-    }
-
-    private var staticText: some View {
-        // 5pt matches the inset TextEditor gives its text, so the swap is invisible.
-        MarkdownView(text: text) { line in text = Markdown.toggleTask(text, line: line) }
-            .equatable()
-            .padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(8)
+        .background(.white.opacity(0.9), in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+        .padding(.top, 6)
     }
 
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         content()
-            .font(NoteText.regular)
             .foregroundStyle(ink)
-            .padding(.init(top: 10, leading: 8, bottom: Layout.tip, trailing: 8))
+            .padding(.init(top: Layout.margin.height, leading: Layout.margin.width, bottom: Layout.tip, trailing: Layout.margin.width))
             .frame(width: Layout.openWidth, height: Layout.bodyHeight, alignment: .topLeading)
             .frame(width: width, alignment: .leading)
             .background(paper)
@@ -330,7 +320,7 @@ struct Banner: View, Animatable {
         let squash = max(cos(angle), 0.001)
         return VStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { i in
-                page { staticText.clipped() }
+                page { picture }
                     .offset(y: -CGFloat(i) * height)
                     .frame(height: height, alignment: .top)
                     .clipped()

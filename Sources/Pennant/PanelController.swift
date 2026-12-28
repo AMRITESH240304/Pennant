@@ -1,11 +1,12 @@
 import SwiftUI
 
 final class NotePanel: NSPanel {
-    var onResignKey: () -> Void = {}
+    /// Returns true if it used the key.
+    var onEscape: () -> Bool = { false }
     override var canBecomeKey: Bool { true }
-    override func resignKey() {
-        super.resignKey()
-        onResignKey()
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, onEscape() { return }
+        super.sendEvent(event)
     }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
@@ -37,8 +38,8 @@ final class PanelController {
     /// The pointer is over the folded strip, so it slides out to show the title.
     private(set) var isPeeking = false
     var isDrawing = false
-    /// The body shows what was typed instead of the formatted note.
-    var isEditingText = false
+    var isPickingColor = false
+    @ObservationIgnored weak var textView: LiveTextView?
 
     init(id: UUID, store: NoteStore, onDelete: @escaping () -> Void) {
         self.id = id
@@ -51,7 +52,11 @@ final class PanelController {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.onResignKey = { [weak self] in self?.isEditingText = false }
+        panel.onEscape = { [weak self] in
+            guard let self, self.isDrawing else { return false }
+            self.setDrawing(false)
+            return true
+        }
         let host = FirstClickHostingView(rootView: NoteView(store: store, controller: self))
         host.sizingOptions = []
         panel.contentView = host
@@ -177,6 +182,13 @@ final class PanelController {
         isPeeking = false
         isHovering = false
         place(animated: true)
+    }
+
+    func focusText() { panel.makeFirstResponder(textView) }
+
+    func setDrawing(_ on: Bool) {
+        isDrawing = on
+        panel.makeFirstResponder(on ? nil : textView)
     }
 
     func setColor(_ color: Int) { store.update(id) { $0.color = color } }

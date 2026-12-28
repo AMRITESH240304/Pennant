@@ -50,48 +50,57 @@ func selfCheck() {
     precondition(broken.notes.isEmpty && broken.problem != nil)
     let files = try! FileManager.default.contentsOfDirectory(atPath: folder.path)
     precondition(files.count == 1 && files[0].hasPrefix("notes.bad-"))
-    precondition(Markdown.blocks("# Hi #\n\n- a\n  - [x] b\n2. c") == [
-        .heading(1, "Hi"), .text(""), .item(marker: "•", "a"),
-        .nested([.task(done: true, line: 3, "b")]), .item(marker: "2.", "c"),
-    ])
-    precondition(Markdown.blocks("A\n===\nB\n---\n\n---\n* * *\n#no") == [
-        .heading(1, "A"), .heading(2, "B"), .text(""), .rule, .rule, .text("#no"),
-    ])
-    precondition(Markdown.blocks("1. a\n\n        <b>\n          x\n\n8. b\n\n    > q\n\n3. c") == [
-        .item(marker: "1.", "a"), .nested([.text(""), .code("<b>"), .code("  x")]), .text(""),
-        .item(marker: "2.", "b"), .nested([.text(""), .quote([.text("q")])]), .text(""), .item(marker: "3.", "c"),
-    ])
-    precondition(Markdown.blocks("> #### Q\n>\n>> - [ ] n") == [
-        .quote([.heading(4, "Q"), .text(""), .quote([.task(done: false, line: 2, "n")])]),
-    ])
-    precondition(Markdown.blocks("\tcode\n\n1968\\. A") == [.code("code"), .text(""), .text("1968\\. A")])
-    precondition(Markdown.blocks("[a b][1] [1]\n[1]: <https://x.y> \"t\"") == [
-        .text("[a b](<https://x.y>) [1](<https://x.y>)"),
-    ])
-    precondition(Markdown.blocks("see ![t](/a.png \"x\") [![r](/b.jpg)](https://c.d)") == [
-        .text("see"), .image(alt: "t", source: "/a.png", link: nil), .image(alt: "r", source: "/b.jpg", link: "https://c.d"),
-    ])
-    precondition(Markdown.pullMath("<em>a</em> <strong>b</strong><br> `<b>`").0 == "*a* **b**\n `<b>`" && Markdown.pullMath("a<br>").0 == "a")
-    precondition(Markdown.pullMath("\\( \\) \\$5").1.isEmpty)
-    precondition(Markdown.toggleTask("> - [ ] a", line: 0) == "> - [x] a")
-    precondition(Markdown.blocks("```\n# x\n```\n```") == [.code("# x"), .text("```")])
-    precondition(Markdown.blocks("$$x$$\n$$\na\nb\n$$\n\\[y\\]\n$$ open") == [
-        .math("x"), .math("a\nb"), .math("y"), .text("$$ open"),
-    ])
-    precondition(Markdown.toggleTask("- [ ] a\n- [x] b [ ]", line: 1) == "- [ ] a\n- [ ] b [ ]")
-    precondition(Markdown.toggleTask("- [ ] a", line: 0) == "- [x] a" && Markdown.toggleTask("a", line: 5) == "a")
-    precondition(Markdown.pullMath("costs $5 and $10, `$x$`").1.isEmpty)
-    precondition(Markdown.pullMath("$a_1*b$ and \\(c\\) = $5").1.values.sorted() == ["a_1*b", "c"])
-    // LaTeX pasted without dollar signs.
-    func found(_ s: String) -> [String] { Markdown.pullMath(s).1.sorted { $0.key < $1.key }.map(\.value) }
+    // What a note shows: hidden Markdown left out, widgets as ⟨label⟩. `cursor` nil means not typing.
+    func shown(_ source: String, _ cursor: Int? = nil) -> String {
+        let note = NoteLayout(width: Layout.textSize.width)
+        note.storage.setAttributedString(NSAttributedString(string: source))
+        note.restyle(cursor: cursor.map { NSRange(location: $0, length: 0) })
+        precondition(note.storage.string == source)
+        var result = ""
+        note.storage.enumerateAttributes(in: NSRange(location: 0, length: note.storage.length)) { attributes, range, _ in
+            if let widget = attributes[.widget] as? Widget { result += "⟨\(widget.label)⟩" }
+            else if attributes[.hiddenSource] == nil { result += (source as NSString).substring(with: range) }
+        }
+        return result
+    }
+    for (source, expected) in [
+        ("# Hi #\n\n- a\n  - [x] b\n2. c", "Hi\n\n⟨•⟩a\n⟨[x]⟩b\n⟨2.⟩c"),
+        ("A\n===\nB\n---\n\n#no", "A\n\nB\n\n\n#no"),
+        ("1. a\n\n        <b>\n          x\n\n8. b\n\n    > q\n\n3. c", "⟨1.⟩a\n\n<b>\n  x\n\n⟨2.⟩b\n\nq\n\n⟨3.⟩c"),
+        ("> #### Q\n>\n>> - [ ] n", "Q\n\n⟨[ ]⟩n"),
+        ("```\n# x\n```\n```", "\n# x\n\n```"),
+        ("\tcode\n\n1968\\. A", "code\n\n1968. A"),
+        ("**b** __b__ a**b**c *i* a*i*c ***x*** `c` ``a `b` c`` ~~s~~", "b b abc i aic x c a `b` c s"),
+        ("[Duck](https://d.co \"The best of\") the best", "Duck the best"),
+        ("<https://x.y> <a@b.co> the **[EFF](https://eff.org)**.", "https://x.y a@b.co the EFF."),
+        ("a [b c][1] [1]\n[1]: <https://x.y> \"t\"", "a b c 1\n"),
+        ("[n](https://e.org/W_%28n%29) and [n](https://e.org/W_(n)) x", "n and n x"),
+        ("see ![t](/a.png \"x\") [![r](/b.jpg)](https://c.d)", "see ⟨▧ t⟩ ⟨▧ r⟩"),
+        ("\\* \\_ \\( \\) \\$5", "* _ ( ) $5"),
+        ("<em>a</em> <strong>b</strong> `<b>` <a href=\"https://x.y/a b\">l</a> <div>", "a b <b> l <div>"),
+        ("costs $5 and $10, `$x$`", "costs $5 and $10, $x$"),
+        ("$a_1*b$ and \\(c\\) = $5", "⟨a_1*b⟩ and ⟨c⟩ = $5"),
+        ("$$x$$\n$$\na\nb\n$$\n\\[y\\]\n$$ open", "⟨x⟩\n⟨a\nb⟩\n\n\n\n⟨y⟩\n$$ open"),
+        ("so \\frac{a + b}{c} is x^2", "so ⟨\\frac{a + b}{c}⟩ is ⟨x^2⟩"),
+        ("$\\frac{a$", "$\\frac{a$"),
+        ("C:\\Users\\me snake_case_name ^_^ 2 * 3 * 4", "C:\\Users\\me snake_case_name ^_^ 2 * 3 * 4"),
+        ("👩‍👩‍👧 **é** $x$ 🇮🇳", "👩‍👩‍👧 é ⟨x⟩ 🇮🇳"),
+    ] {
+        precondition(shown(source) == expected, "\(source) showed \(shown(source))")
+    }
     for line in [#"\int_{0}^{\infty} e^{-x} dx"#, #"\sum_{i=1}^{n} i"#, "x^{2n}", #"\alpha, \beta, \pi"#, "a^2 + b^2 = c^2"] {
-        precondition(Markdown.blocks(line) == [.math(line)])
-        precondition(found("Some Name    \(line)    \\(\(line)\\)") == [line, line])
+        precondition(shown("a\n" + line) == "a\n⟨\(line)⟩")
+        precondition(shown("Some Name    \(line)    \\(\(line)\\)") == "Some Name    ⟨\(line)⟩    ⟨\(line)⟩")
     }
-    precondition(found(#"so \frac{a + b}{c} is x^2"#) == [#"\frac{a + b}{c}"#, "x^2"])
-    for plain in [#"C:\Users\me"#, "snake_case_name ^_^", #"`\frac{a}{b}`"#, "[a](https://x.com/a_b)", "2 * 3 * 4", "- a"] {
-        precondition(found(plain).isEmpty)
-    }
+    // Only the piece under the cursor shows its source.
+    let live = "# T\n**a** and **b** $x$\n- c"
+    precondition(shown(live, 0) == "# T\na and b ⟨x⟩\n⟨•⟩c")
+    precondition(shown(live, 3) == "T\na and b ⟨x⟩\n⟨•⟩c")
+    precondition(shown(live, 6) == "T\n**a** and b ⟨x⟩\n⟨•⟩c")
+    precondition(shown(live, 16) == "T\na and **b** ⟨x⟩\n⟨•⟩c")
+    precondition(shown(live, 21) == "T\na and b $x$\n⟨•⟩c")
+    precondition(shown(live, 24) == "T\na and b ⟨x⟩\n- c" && shown(live, 26) == "T\na and b ⟨x⟩\n⟨•⟩c")
+    precondition(shown("$$\nx\n$$\nend", 3) == "$$\nx\n$$\nend")
     precondition(MathCache.equation("\\frac{a}{b}", size: 15, block: false) != nil)
     precondition(MathCache.equation("\\frac{a", size: 15, block: false) == nil)
     print("Self-check passed")
