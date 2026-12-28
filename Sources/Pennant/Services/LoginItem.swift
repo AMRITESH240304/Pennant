@@ -1,5 +1,6 @@
 import ServiceManagement
-import SwiftUI
+import Observation
+import Foundation
 
 @MainActor @Observable
 final class LoginItem {
@@ -22,26 +23,14 @@ final class LoginItem {
 
     /// On by default: turned on once, the first time the installed app runs, then left to the user.
     func enableOnFirstLaunch() {
-        let key = "loginItemOffered"
-        guard Bundle.main.bundlePath.hasPrefix("/Applications/"), !UserDefaults.standard.bool(forKey: key)
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/"), !UserDefaults.standard.bool(forKey: Storage.loginItemOffered)
         else { return }
         do {
             try SMAppService.mainApp.register()
-            UserDefaults.standard.set(true, forKey: key)
+            UserDefaults.standard.set(true, forKey: Storage.loginItemOffered)
         } catch {
             NSLog("Pennant could not turn on launch at login: \(error)")
         }
         refresh()
-    }
-}
-
-struct LoginToggle: View {
-    var body: some View {
-        Toggle("Open Pennant at login", isOn: Binding(
-            get: { LoginItem.shared.isOn }, set: { LoginItem.shared.set($0) }))
-            .onAppear { LoginItem.shared.refresh() }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                LoginItem.shared.refresh()
-            }
     }
 }

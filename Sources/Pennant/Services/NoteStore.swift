@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 
+/// The notes, kept in one JSON file.
 @MainActor @Observable
 final class NoteStore {
     private(set) var notes: [Note] = []
@@ -9,12 +10,8 @@ final class NoteStore {
     @ObservationIgnored private var canSave = true
     @ObservationIgnored private(set) var problem: String?
 
-    static var defaultFolder: URL {
-        .applicationSupportDirectory.appending(path: "Pennant")
-    }
-
     init(folder: URL) {
-        file = folder.appending(path: "notes.json")
+        file = folder.appending(path: Storage.notesFile)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
             notes = try JSONDecoder().decode([Note].self, from: Data(contentsOf: file))
@@ -55,7 +52,7 @@ final class NoteStore {
             MainActor.assumeIsolated { self?.saveNow() }
         }
         pendingSave = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.saveDelay, execute: work)
     }
 
     func saveNow() {
@@ -70,13 +67,4 @@ final class NoteStore {
             showAlert("Pennant could not save your notes", error.localizedDescription)
         }
     }
-}
-
-@MainActor
-func showAlert(_ title: String, _ detail: String) {
-    let alert = NSAlert()
-    alert.messageText = title
-    alert.informativeText = detail
-    NSApp.activate()
-    alert.runModal()
 }

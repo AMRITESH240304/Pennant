@@ -7,5 +7,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/mgriebling/SwiftMath", exact: "1.8.1")  // LaTeX equations
     ],
-    targets: [.executableTarget(name: "Pennant", dependencies: ["SwiftMath"])]
+    targets: [
+        .executableTarget(name: "Pennant", dependencies: ["SwiftMath"]),
+        .testTarget(name: "PennantTests", dependencies: ["Pennant"]),
+    ]
 )

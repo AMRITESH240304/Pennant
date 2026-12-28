@@ -1,12 +1,11 @@
 #!/bin/sh
-# Runs the self-check, builds Pennant.app and installs it in /Applications.
+# Runs the tests, builds Pennant.app and installs it in /Applications.
 set -e
 cd "$(dirname "$0")"
-swift build --scratch-path .build/check &
-check=$!
+swift test --scratch-path .build/check &
+tests=$!
 swift build -c release
-wait $check
-.build/check/debug/Pennant --check
+wait $tests
 
 app=.build/Pennant.app
 rm -rf "$app"
