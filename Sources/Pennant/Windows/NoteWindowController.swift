@@ -17,7 +17,9 @@ final class NoteWindowController {
         self.model = model
         model.window = self
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // On every desktop, but not over fullscreen apps. Oddly it is fullScreenPrimary that keeps a
+        // nonactivating panel out of those; fullScreenNone does not.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenPrimary]
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
