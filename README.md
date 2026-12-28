@@ -4,7 +4,6 @@ Sticky notes for macOS that hang from the edge of your screen. Each note folds i
 
 [![Pennant demo](docs/demo.gif)](docs/demo.mp4)
 
-[Watch the video with sound](docs/demo.mp4)
 
 ## What it does
 
